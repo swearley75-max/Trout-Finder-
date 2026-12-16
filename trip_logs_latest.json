@@ -1,0 +1,23 @@
+{
+  "exported_at": "2026-12-15T17:54:54+00:00",
+  "count": 1,
+  "trip_logs": [
+    {
+      "id": 2,
+      "trip_date": "2026-12-15",
+      "stream_id": "wv-cranberry",
+      "stream_name": "Cranberry River",
+      "state": "WV",
+      "access_point_id": "wv-cranberry-woodbine",
+      "access_point_name": "Woodbine Recreation Area & Gate",
+      "flow_cfs": 818.0,
+      "gauge_height_ft": 4.53,
+      "tackle": "#4 Gold/Fluorescent Orange Panther Martin & #14 Tunghead Stonefly Nymph",
+      "fish_caught": "4 Rainbow Trout (12-15 in), 1 Holdover Brown Trout (16 in)",
+      "fish_count": 4,
+      "notes": "Searched from 26101 Parkersburg. Parked at Woodbine USFS gate lot and walked 0.6 mi upstream; elevated green winter flow, fish holding tight in soft boulder eddies near the bank.",
+      "created_at": "2026-12-15T17:54:54+00:00",
+      "updated_at": "2026-12-15T17:54:54+00:00"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "refreshed_at": "2026-12-15T17:49:49+00:00",
+  "agencies": {
+    "WV": {
+      "state": "WV",
+      "agency_code": "WVDNR",
+      "agency_name": "West Virginia Division of Natural Resources",
+      "official_url": "https://wvdnr.gov/fishing/fish-stocking/",
+      "scrape_url": "https://wvdnr.gov/fishing/fish-stocking/",
+      "status": "portal_fallback",
+      "last_attempt_at": "2026-12-15T17:49:49+00:00",
+      "last_success_at": "2026-12-15T17:49:49+00:00",
+      "records_found": 0,
+      "message": "Reached Official West Virginia Fish Stocking Schedule and Locations; dynamic/interactive schedule active. Showing regional schedule notes + direct WVDNR official link.",
+      "cached_records": 0
+    },
+    "PA": {
+      "state": "PA",
+      "agency_code": "PFBC",
+      "agency_name": "Pennsylvania Fish and Boat Commission",
+      "official_url": "https://fbweb.pa.gov/TroutStocking/",
+      "scrape_url": "https://www.pa.gov/agencies/fishandboat/fishing/stocking",
+      "status": "portal_fallback",
+      "last_attempt_at": "2026-12-15T17:49:49+00:00",
+      "last_success_at": "2026-12-15T17:49:49+00:00",
+      "records_found": 0,
+      "message": "Reached Stocking | Fish and Boat Commission | Commonwealth of Pennsylvania; dynamic/interactive schedule active. Showing regional schedule notes + direct PFBC official link.",
+      "cached_records": 0
+    },
+    "MD": {
+      "state": "MD",
+      "agency_code": "MDDNR",
+      "agency_name": "Maryland Department of Natural Resources",
+      "official_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "scrape_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "status": "live",
+      "last_attempt_at": "2026-12-15T17:49:50+00:00",
+      "last_success_at": "2026-12-15T17:49:50+00:00",
+      "records_found": 4,
+      "message": "Verified Trout Stocking (4 stocking notices parsed).",
+      "cached_records": 4
+    },
+    "OH": {
+      "state": "OH",
+      "agency_code": "ODNR",
+      "agency_name": "Ohio Department of Natural Resources",
+      "official_url": "https://ohiodnr.gov/discover-and-learn/safety-conservation/about-ODNR/wildlife/documents-publications/rainbow-trout-release-dates",
+      "scrape_url": "https://ohiodnr.gov/discover-and-learn/safety-conservation/about-ODNR/wildlife/documents-publications/rainbow-trout-release-dates",
+      "status": "portal_fallback",
+      "last_attempt_at": "2026-12-15T17:49:50+00:00",
+      "last_success_at": "2026-12-15T17:49:50+00:00",
+      "records_found": 0,
+      "message": "Reached Discover & Learn; dynamic/interactive schedule active. Showing regional schedule notes + direct ODNR official link.",
+      "cached_records": 0
+    }
+  },
+  "events_count": 4,
+  "events": [
+    {
+      "id": 2,
+      "stream_id": "md-bear-creek",
+      "state": "MD",
+      "water_name": "Bear Creek (Garrett County)",
+      "county": "",
+      "species": "Trout",
+      "stocked_date": "Current Season",
+      "status_text": "Bear Creek | 3,000 RB/G | Garrett",
+      "source": "MDDNR",
+      "source_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "fetched_at": "2026-12-15T17:49:50+00:00"
+    },
+    {
+      "id": 3,
+      "stream_id": "md-gunpowder-tailwater",
+      "state": "MD",
+      "water_name": "Big Gunpowder Falls (Prettyboy Tailwater)",
+      "county": "",
+      "species": "Trout",
+      "stocked_date": "Current Season",
+      "status_text": "Gunpowder Falls, Lower | 2,000 RB/G | Baltimore",
+      "source": "MDDNR",
+      "source_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "fetched_at": "2026-12-15T17:49:50+00:00"
+    },
+    {
+      "id": 4,
+      "stream_id": "md-gunpowder-tailwater",
+      "state": "MD",
+      "water_name": "Big Gunpowder Falls (Prettyboy Tailwater)",
+      "county": "",
+      "species": "Trout",
+      "stocked_date": "Current Season",
+      "status_text": "Gunpowder Falls, Upper | 1,700 RB/G | Baltimore",
+      "source": "MDDNR",
+      "source_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "fetched_at": "2026-12-15T17:49:50+00:00"
+    },
+    {
+      "id": 5,
+      "stream_id": "md-gunpowder-tailwater",
+      "state": "MD",
+      "water_name": "Big Gunpowder Falls (Prettyboy Tailwater)",
+      "county": "",
+      "species": "Trout",
+      "stocked_date": "Current Season",
+      "status_text": "Little Gunpowder Falls | 1,300 RB/G | Baltimore",
+      "source": "MDDNR",
+      "source_url": "https://dnr.maryland.gov/fisheries/pages/trout/stocking.aspx",
+      "fetched_at": "2026-12-15T17:49:50+00:00"
+    }
+  ]
+}

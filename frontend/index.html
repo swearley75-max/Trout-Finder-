@@ -1,1 +1,269 @@
-https://trout-finder.onrender.com
+!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Regional Trout Finder — WV • PA • MD • OH</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 16c5-7 14-8 22-3 2 1.2 4 3 4 3s-2 1.8-4 3c-8 5-17 4-22-3Z" />
+            <path d="M3 16l-2-4v8l2-4Z" />
+            <circle cx="22" cy="14.5" r="1.2" fill="currentColor" />
+            <path d="M13 11.5c1.5 2.5 1.5 6.5 0 9" />
+          </svg>
+        </div>
+        <div>
+          <h1>Regional Trout Finder</h1>
+          <p class="subtitle">Cross-State Stocked Streams, Tailwaters, USGS Flows &amp; Angler Logbook (WV • PA • MD • OH)</p>
+        </div>
+      </div>
+
+      <form id="zip-search-form" class="search-bar" autocomplete="off">
+        <div class="input-group zip-input-wrap">
+          <label for="zip-input">U.S. 5-Digit ZIP</label>
+          <input
+            id="zip-input"
+            name="zip"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]{5}"
+            maxlength="5"
+            placeholder="e.g. 26101"
+            value="26101"
+            required
+          />
+        </div>
+        <div class="input-group radius-input-wrap">
+          <label for="radius-select">Radius</label>
+          <select id="radius-select" name="radius">
+            <option value="200" selected>Within 200 miles</option>
+            <option value="150">Within 150 miles</option>
+            <option value="100">Within 100 miles</option>
+            <option value="60">Within 60 miles</option>
+          </select>
+        </div>
+        <button type="submit" id="search-btn" class="btn btn-primary search-submit-btn">
+          Search Streams
+        </button>
+      </form>
+    </div>
+  </header>
+
+  <nav class="top-tabs" aria-label="Primary Sections">
+    <div class="container tabs-inner">
+      <button type="button" class="tab-btn active" data-tab="explore" id="tab-btn-explore">
+        Explore Streams <span class="tab-badge" id="explore-count-badge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="logbook" id="tab-btn-logbook">
+        Personal Logbook <span class="tab-badge" id="logbook-count-badge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="status" id="tab-btn-status">
+        DNR Stocking &amp; Sync
+      </button>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <div id="toast-banner" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- ==================== TAB 1: EXPLORE STREAMS ==================== -->
+    <section id="tab-explore" class="tab-panel active">
+      <div class="results-toolbar">
+        <div class="origin-summary" id="origin-summary">
+          Enter any 5-digit U.S. ZIP code to find stocked trout streams &amp; tailwaters within 200 miles.
+        </div>
+        <div class="state-pills" id="state-filter-pills" role="group" aria-label="Filter by state">
+          <button type="button" class="pill active" data-state="ALL">All States</button>
+          <button type="button" class="pill" data-state="WV">WV</button>
+          <button type="button" class="pill" data-state="OH">OH</button>
+          <button type="button" class="pill" data-state="PA">PA</button>
+          <button type="button" class="pill" data-state="MD">MD</button>
+        </div>
+      </div>
+
+      <div id="streams-loading" class="loading-card hidden">
+        Querying streams, access points, and live USGS gauges...
+      </div>
+
+      <div id="streams-error" class="error-card hidden"></div>
+
+      <div id="streams-list" class="streams-grid"></div>
+    </section>
+
+    <!-- ==================== TAB 2: PERSONAL FISHING LOGBOOK ==================== -->
+    <section id="tab-logbook" class="tab-panel hidden">
+      <div class="logbook-layout">
+        <div class="card log-form-card">
+          <div class="card-header-row">
+            <h2>Log a Fishing Trip</h2>
+            <span id="usgs-autofill-badge" class="mini-status">Select a stream for live USGS flow</span>
+          </div>
+          <form id="trip-log-form">
+            <div class="form-row two-col">
+              <div class="field">
+                <label for="log-date">Trip Date *</label>
+                <input type="date" id="log-date" required />
+              </div>
+              <div class="field">
+                <label for="log-stream">Stream / Tailwater *</label>
+                <select id="log-stream" required>
+                  <option value="">Select stream...</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="log-access-point">Public Access Point Used</label>
+              <select id="log-access-point">
+                <option value="">Select access point (optional)...</option>
+              </select>
+            </div>
+
+            <div class="form-row two-col">
+              <div class="field">
+                <label for="log-flow-cfs">USGS Flow (CFS)</label>
+                <input type="number" step="0.1" id="log-flow-cfs" placeholder="Auto-filled live CFS" />
+              </div>
+              <div class="field">
+                <label for="log-gauge-ft">Gauge Height (ft)</label>
+                <input type="number" step="0.01" id="log-gauge-ft" placeholder="Auto-filled live ft" />
+              </div>
+            </div>
+
+            <div class="form-row two-col">
+              <div class="field">
+                <label for="log-tackle">Lure / Spinner or Fly Pattern *</label>
+                <input
+                  type="text"
+                  id="log-tackle"
+                  placeholder="e.g. #4 Gold Panther Martin, Sulphur Comparadun #16"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label for="log-fish-caught">Fish Caught *</label>
+                <input
+                  type="text"
+                  id="log-fish-caught"
+                  placeholder="e.g. 4 Rainbows (12–15 in), 1 Holdover Brown"
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="log-notes">Wading Conditions, Parking &amp; Custom Notes</label>
+              <textarea
+                id="log-notes"
+                rows="3"
+                placeholder="e.g. Ideal wading at tailwater gravel bar, clear green tint, parked in lower paved USACE lot..."
+              ></textarea>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" id="save-log-btn" class="btn btn-primary">Save Trip Entry</button>
+              <button type="button" id="reset-log-btn" class="btn btn-outline">Reset</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="log-entries-column">
+          <div class="card log-controls-card">
+            <div class="log-controls-top">
+              <div>
+                <h2>Saved Trip Entries</h2>
+                <p class="muted-text" id="backup-status-line">SQLite local DB + automatic Drive-folder backup enabled</p>
+              </div>
+              <div class="export-buttons">
+                <a href="/api/logs/export?format=json" class="btn btn-outline btn-sm" download>Export JSON</a>
+                <a href="/api/logs/export?format=csv" class="btn btn-outline btn-sm" download>Export CSV</a>
+                <label class="btn btn-outline btn-sm file-btn">
+                  Import JSON
+                  <input type="file" id="import-json-input" accept="application/json,.json" hidden />
+                </label>
+              </div>
+            </div>
+
+            <div class="form-row two-col filter-bar">
+              <div class="field">
+                <label for="filter-log-query">Search by Tackle, Stream, or Notes</label>
+                <input
+                  type="search"
+                  id="filter-log-query"
+                  placeholder="Search spinner, fly pattern, stream, notes..."
+                />
+              </div>
+              <div class="field">
+                <label for="filter-log-stream">Filter by Stream</label>
+                <select id="filter-log-stream">
+                  <option value="">All Streams</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div id="logs-list" class="logs-stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: DNR STOCKING CACHE & SYNC ==================== -->
+    <section id="tab-status" class="tab-panel hidden">
+      <div class="status-grid">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>State DNR Stocking Fetcher &amp; Cache</h2>
+              <p class="muted-text">Official stocking feeds &amp; direct agency fallbacks for WVDNR, PFBC, MDDNR, and ODNR.</p>
+            </div>
+            <button type="button" id="refresh-agencies-btn" class="btn btn-primary btn-sm">
+              Refresh Stocking Cache Now
+            </button>
+          </div>
+          <div id="agencies-status-list" class="agency-cards"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>Cross-Device Logbook Backup &amp; Sync</h2>
+              <p class="muted-text">Keep trip notes safe between your HP Googlebook 14 and Pixel 10 Pro XL.</p>
+            </div>
+            <button type="button" id="run-backup-now-btn" class="btn btn-outline btn-sm">
+              Back Up Now
+            </button>
+          </div>
+
+          <form id="sync-settings-form" class="sync-form">
+            <div class="field checkbox-field">
+              <label>
+                <input type="checkbox" id="setting-auto-backup" checked />
+                Automatic SQLite + JSON/CSV backup to Drive-synced folder on every log entry
+              </label>
+            </div>
+            <div class="field">
+              <label for="setting-backup-dir">Synced Backup Folder Path</label>
+              <input type="text" id="setting-backup-dir" placeholder="/storage/emulated/10/Documents/RegionalTroutFinder-Backup" />
+            </div>
+            <div class="field">
+              <label for="setting-gsheets-url">Optional Google Sheets Apps Script Webhook URL</label>
+              <input type="url" id="setting-gsheets-url" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div class="sync-timestamps" id="sync-timestamps-box"></div>
+            <button type="submit" class="btn btn-primary btn-sm">Save Sync Settings</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
+

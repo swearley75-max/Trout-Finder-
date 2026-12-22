@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from .directory_geo import representative_point
+from .directory_import import validate_water
 
 BASE = 'https://apps.pasda.psu.edu/arcgis/rest/services/pasda/PAFishBoat/MapServer'
 LAYERS = {9: ('Class A Streams', 'class_a'), 25: ('Trout Natural Reproduction', 'wild'), 26: ('Trout Stocked Sections', 'stocked')}
@@ -32,27 +34,86 @@ def fetch(layer):
         if result.get('exceededTransferLimit') or {f['attributes'][oid] for f in rows}!=set(batch): raise RuntimeError('Incomplete batch')
         yield from rows
 
+def clean(v):
+    return str(v).strip() if v is not None else ''
+
+
 def convert(datasets):
-    groups={}; review=[]
+    # IDs and section labels deliberately match the initial December 22 import.
+    groups = {}
+    review = []
     for layer, features in datasets.items():
-        category=LAYERS[layer][1]
-        for feature in features:
-            a=feature['attributes']; name=str(a.get('WtrName') or '').strip()
-            counties=', '.join(sorted({str(a[k]).strip() for k in ('SecCnt1Nam','SecCnt2Nam','SecCnt3Nam') if a.get(k)}))
-            section=str(a.get('SecNum') if a.get('SecNum') is not None else '').strip()
-            water=str(a.get('WRDS') or '').strip()
-            if not name or not counties or not section or not water or not (feature.get('geometry') or {}).get('paths') or re.search(r'\b(lake|pond|reservoir|impoundment)\b',name,re.I):
-                review.append({'layer':layer,'attributes':a,'reason':'Missing identity/geometry or possible still water'}); continue
-            key=(water,section,name.casefold(),counties.casefold())
-            g=groups.setdefault(key,{'name':name,'county':counties,'categories':set(),'sources':set(),'limits':set(),'species':set()})
-            g['categories'].add(category); g['sources'].add(f'{BASE}/{layer}')
-            for field in ('SecUpper_1','SecLower_1'):
-                if a.get(field): g['limits'].add(('Upper: ' if field=='SecUpper_1' else 'Lower: ')+str(a[field]))
-            if a.get('Fishery'): g['species'].add(str(a['Fishery']))
-    records=[]
-    for key,g in sorted(groups.items()):
-        cats=g['categories']; sources=sorted(g['sources'])
-        records.append(dict(id='pa-gis-'+hashlib.sha256('|'.join(key).encode()).hexdigest()[:20],name=g['name'],state='PA',county=g['county'],kind='stream',water_type='stream',section_name='Section '+key[1],is_stocked=1 if 'stocked' in cats else None,is_wild=1 if cats & {'wild','class_a'} else None,lat=None,lon=None,coordinate_status='unknown',source_url=sources[0],last_verified=date.today().isoformat(),species='; '.join(sorted(g['species'])),description='; '.join(sorted(g['limits']))+' | PFBC classifications: '+', '.join(sorted(cats))+' | Sources: '+', '.join(sources),access_points=[]))
+        layer = str(layer)
+        if int(layer) not in LAYERS:
+            raise ValueError('Unexpected PFBC layer')
+        for f in features:
+            a = f['attributes']
+            name = clean(a.get('WtrName'))
+            counties = {clean(a.get(k)) for k in ('County','SecCnt1Nam','SecCnt2Nam','SecCnt3Nam')}
+            counties.discard('')
+            still = re.search(r'\b(lake|pond|reservoir|impoundment)\b', name, re.I)
+            flowing = re.search(r'\b(creek|river|run|fork|branch|brook|stream|tributary|unt)\b',name,re.I)
+            ending = re.search(r'\b(lake|pond|reservoir|impoundment)$',name,re.I)
+            reason = ''
+            if still and (not flowing or ending):
+                reason = 'Possible still water'
+            point = representative_point(f, (-81, 39, -74, 43))
+            if not reason and (not name or not counties or not point):
+                reason = 'Missing identity or valid geometry'
+            if reason:
+                review.append({'layer':layer,'attributes':a,'reason':reason})
+                continue
+            section = clean(a.get('SecNum'))
+            upper, lower = clean(a.get('SecUpperLi')), clean(a.get('SecLowerLi'))
+            if layer == '25':
+                water = clean(a.get('RFP_WaterI')) or clean(a.get('WtrLatLon'))
+                if not water or not upper or not lower:
+                    review.append({'layer':layer,'attributes':a,'reason':'Missing natural reach identity'})
+                    continue
+                key = ('natural',water,upper,lower,name.casefold())
+                label = f'Natural reproduction reach (PFBC {water}: {lower} to {upper})'
+            else:
+                gis = clean(a.get('GIS_Key'))
+                if not gis or not section:
+                    review.append({'layer':layer,'attributes':a,'reason':'Missing management section identity'})
+                    continue
+                key = ('managed',gis,name.casefold())
+                label = f'Section {section} (PFBC {gis})'
+            ident = 'pa-gis-'+hashlib.sha256('|'.join(key).encode()).hexdigest()[:20]
+            row = dict(id=ident,name=name,state='PA',kind='stream',water_type='stream',
+                       section_name=label,lat=point[1],lon=point[0],coordinate_status='approximate',access_points=[])
+            try:
+                validate_water(row, 'stream')
+            except ValueError as exc:
+                review.append({'layer':layer,'attributes':a,'reason':str(exc)})
+                continue
+            g = groups.setdefault(ident,dict(row,counties=set(),species_set=set(),notes=set(),layers=set(),regs=set()))
+            g['section_name'] = label
+            g['counties'].update(counties)
+            g['layers'].add(layer)
+            if clean(a.get('Fishery')):
+                g['species_set'].add(clean(a['Fishery']))
+            if clean(a.get('Reg_Name')):
+                g['regs'].add(clean(a['Reg_Name']))
+            for field in ('Limits','SecUpper_1','SecLower_1'):
+                if clean(a.get(field)):
+                    g['notes'].add(field+': '+clean(a[field]))
+            if clean(a.get('StockingYe')):
+                g['notes'].add('Stocking program year: '+clean(a['StockingYe']))
+    records = []
+    types = {'9':'Class A','25':'Natural reproduction','26':'Stocked trout'}
+    for g in groups.values():
+        layers = g.pop('layers')
+        g['county'] = ', '.join(sorted(g.pop('counties')))
+        g['species'] = '; '.join(sorted(g.pop('species_set')))
+        g['regulations'] = '; '.join(sorted(g.pop('regs')))
+        g['is_wild'] = 1 if layers & {'9','25'} else None
+        g['is_stocked'] = 1 if '26' in layers else None
+        sources = [BASE+'/'+k for k in sorted(layers)]
+        g['source_url'] = sources[0]
+        g['last_verified'] = date.today().isoformat()
+        g['description'] = g['section_name']+' | '+', '.join(types[k] for k in sorted(layers))+' | '+'; '.join(sorted(g.pop('notes')))+' | Sources: '+', '.join(sources)+' | Representative location; public access not verified.'
+        records.append(g)
     return records,review
 
 def main():

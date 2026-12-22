@@ -1,42 +1,50 @@
-"""Export reviewed Ohio flowing-water candidates from ODNR references.
-Offline snapshot, not a live stocking scraper. Never writes to the database.
-Run: python oh_collector.py --output oh_candidates.json
+"""Ohio reviewed river snapshot, not a live stocking scraper.
+
+The December 22, 2026 directory IDs, coordinates and classifications are kept
+unchanged. Coordinates identify USGS reference locations, not verified access
+points or necessarily active gauges.
 """
 import argparse
 import json
 from pathlib import Path
 
-TIPS = 'https://ohiodnr.gov/buy-and-apply/hunting-fishing-boating/fishing-resources/fishing-tips'
-FORECAST = 'https://ohiodnr.gov/buy-and-apply/hunting-fishing-boating/fishing-resources/fishing-reports-forecasts'
-MAPS = 'https://ohiodnr.gov/discover-and-learn/land-water/rivers-streams-wetlands/river-stream-fishing-maps'
-REGS = 'https://dam.assets.ohio.gov/image/upload/odnr/documents/wildlife/laws-regs-licenses/OhioFishingRegs_English.pdf'
-REVIEWED = '2026-12-21'
-# Preserve known seed IDs and exact names. County values on existing records
-# match the seed catalog; new records leave unverified counties blank.
-WATERS = [
- ('oh-mad-river','Mad River','river','Champaign / Logan','Brown trout',1,'Mad River and tributaries: daily limit 2 trout, minimum 12 inches.',''),
- ('oh-clear-fork-mohican','Clear Fork Mohican River','river','Ashland / Richland','Brown trout',1,'Ashland County: daily limit 2, no minimum size. Richland County: daily limit 2, minimum 12 inches.',''),
- ('oh-clear-creek','Clear Creek','creek','Fairfield / Hocking','Brown trout',1,'Daily limit 2, no minimum size, within designated reach.','From the first CR 69 bridge east of CR 26/69 junction to US 33 bridge in Hocking County.'),
- ('oh-vermilion-river','Vermilion River','river','','Steelhead (rainbow trout)',1,'','Upstream from river mouth toward Wakeman Dam.'),
- ('oh-rocky-river','Rocky River','river','','Steelhead (rainbow trout)',1,'','Metroparks marina to Lagoon Dam.'),
- ('oh-chagrin-river','Chagrin River (Steelhead & Stocked Trout)','river','Lake / Cuyahoga','Steelhead (rainbow trout)',1,'Brook trout possession prohibited in river and tributaries.','River mouth to South Chagrin Reservation.'),
- ('oh-grand-river','Grand River','river','','Steelhead (rainbow trout)',1,'Brook trout possession prohibited in river and tributaries.','River mouth to Harpersfield Dam.'),
- ('oh-ashtabula-river','Ashtabula River','river','','Steelhead (rainbow trout)',1,'Brook trout possession prohibited in river and tributaries.','Lower river toward Smolen-Gulf covered bridge.'),
- ('oh-conneaut-creek','Conneaut Creek','creek','','Steelhead (rainbow trout)',1,'Brook trout possession prohibited in river and tributaries.','Ohio reach upstream toward Pennsylvania boundary.'),
- ('oh-cuyahoga-river','Cuyahoga River','river','','Steelhead (rainbow trout)',None,'','Lower river through Cuyahoga Valley toward Edison Dam.'),
+BROWN_SOURCE = 'https://ohiodnr.gov/discover-and-learn/education-training/wild-ohio-harvest-community/fishing-tips'
+STEEL_SOURCE = 'https://dam.assets.ohio.gov/image/upload/ohiodnr.gov/documents/wildlife/fish-management/Ohio_Steelhead_Stockings_2021-2025.pdf'
+REVIEWED = '2026-12-22'
+LOCATIONS = [
+    ('oh-clear-creek','Clear Creek','Fairfield / Hocking',39.588398,-82.578495,'03157000','Brown trout'),
+    ('oh-vermilion-river','Vermilion River','Lorain',41.381990,-82.316827,'04199500','Steelhead'),
+    ('oh-rocky-river','Rocky River','Cuyahoga',41.437826,-81.845136,'04201550','Steelhead'),
+    ('oh-grand-river','Grand River','Lake',41.718934,-81.227879,'04212100','Steelhead'),
+    ('oh-ashtabula-river','Ashtabula River','Ashtabula',41.855609,-80.762030,'04212500','Steelhead'),
+    ('oh-conneaut-creek','Conneaut Creek','Ashtabula',41.926999,-80.603966,'04213000','Steelhead'),
+    ('oh-cuyahoga-river','Cuyahoga River','Cuyahoga',41.395331,-81.629848,'04208000','Steelhead'),
+]
+EXISTING = [
+    ('oh-mad-river','Mad River','Champaign / Logan','Brown trout'),
+    ('oh-clear-fork-mohican','Clear Fork Mohican River','Ashland / Richland','Brown trout'),
+    ('oh-chagrin-river','Chagrin River (Steelhead & Stocked Trout)','Lake / Cuyahoga','Steelhead'),
 ]
 
+
+def source_for(species):
+    return BROWN_SOURCE if species=='Brown trout' else STEEL_SOURCE
+
+
 def collect():
-    records=[]
-    for ident,name,kind,county,species,stocked,reg,section in WATERS:
-        source=FORECAST if 'Steelhead' in species and stocked else TIPS
-        description='ODNR fishing opportunity; public access and parking not verified. Official maps: '+MAPS
-        if reg: description+=' Regulation reference (2026–27): '+REGS
-        records.append(dict(id=ident,name=name,kind=kind,state='OH',county=county,
-            region='Ohio',water_type=kind,species=species,is_stocked=stocked,is_wild=None,
-            section_name=section,regulations=reg,description=description,source_url=source,
-            last_verified=REVIEWED,lat=None,lon=None,coordinate_status='unknown',access_points=[]))
+    records = []
+    for ident,name,county,lat,lon,site,species in LOCATIONS:
+        records.append(dict(id=ident,name=name,state='OH',county=county,kind='stream',
+                            water_type='stream',lat=lat,lon=lon,coordinate_status='approximate',
+                            is_stocked=1,is_wild=None,species=species,source_url=source_for(species),
+                            last_verified=REVIEWED,description='ODNR documented stocking program. Representative river location from USGS: https://waterdata.usgs.gov/monitoring-location/USGS-'+site+'/ . Public access and live gauge availability are not verified.',access_points=[]))
+    for ident,name,county,species in EXISTING:
+        # Minimal updates leave existing coordinates, gauges, and curated details intact.
+        records.append(dict(id=ident,name=name,state='OH',county=county,kind='stream',
+                            water_type='stream',is_stocked=1,species=species,
+                            source_url=source_for(species),access_points=[]))
     return records
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -44,6 +52,8 @@ def main():
     args=p.parse_args()
     rows=collect()
     args.output.write_text(json.dumps(rows,indent=2,ensure_ascii=False),encoding='utf-8')
-    print(f'{len(rows)} Ohio candidates exported. Review existing IDs, regulations and access before importing.')
+    print(f'{len(rows)} Ohio records: 7 new-water records and 3 existing ID updates. Not current stocking dates.')
 
-if __name__=='__main__': main()
+
+if __name__=='__main__':
+    main()

@@ -1,6 +1,6 @@
 """Coordinate state collectors; stage candidates and preview imports safely.
 Run from project root: python -m backend.regional_collector --output-dir data/regional
-Add --md-field-map PATH when verified; --db PATH previews against upgraded DB.
+Use --db PATH to preview against an upgraded DB. Maryland uses verified built-in fields.
 No production database writes are performed.
 """
 import argparse
@@ -22,12 +22,9 @@ def run(output, field_map=None, db=None, fixtures=None):
     report = {}; candidates = []; seen = set()
     with tempfile.TemporaryDirectory() as tmp:
         for state in STATES:
-            if state == 'md' and not field_map:
-                report[state] = {'status':'blocked', 'reason':'Verified Maryland field map required'}
-                continue
             target = Path(tmp) / (state + '_candidates.json')
             cmd = [sys.executable, '-m', 'backend.'+state+'_collector', '--output', str(target)]
-            if state == 'md': cmd += ['--field-map', str(field_map)]
+            if state == 'md' and field_map: cmd += ['--field-map', str(field_map)]
             if fixtures and state != 'oh': cmd += ['--fixture', str(fixtures / (state+'.json'))]
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, check=True)
@@ -65,7 +62,7 @@ def run(output, field_map=None, db=None, fixtures=None):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output-dir',type=Path,required=True)
-    p.add_argument('--md-field-map',type=Path)
+    p.add_argument('--md-field-map',type=Path,help='Deprecated; Maryland fields are already verified')
     p.add_argument('--db',type=Path)
     p.add_argument('--fixtures',type=Path)
     a=p.parse_args()

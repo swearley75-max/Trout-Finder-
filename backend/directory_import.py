@@ -45,6 +45,36 @@ def insert(conn, table, row):
     updates=', '.join(f'{k}=COALESCE(NULLIF({table}.{k},\'\'), excluded.{k})' for k in keys if k!='id')
     conn.execute(f'INSERT INTO {table} ({", ".join(keys)}) VALUES ({", ".join("?" for _ in keys)}) ON CONFLICT(id) DO UPDATE SET {updates}', [row[k] for k in keys])
 
+# Verified agency-section identities may coexist even when water names and
+# counties match. Other inputs retain the original duplicate guard.
+SECTION_SOURCES = {
+    'PA': {
+        'https://apps.pasda.psu.edu/arcgis/rest/services/pasda/PAFishBoat/MapServer/'+n
+        for n in ('9','25','26')
+    },
+    'MD': {
+        'https://dnr.geodata.md.gov/dnrdata/rest/services/Biota/FisheriesManagementAreas/FeatureServer/'+n
+        for n in ('2','3')
+    },
+}
+
+
+def distinct_agency_section(row, matches):
+    state = row['state']
+    section = row.get('section_name') or ''
+    if state not in SECTION_SOURCES or row['source_url'] not in SECTION_SOURCES[state]:
+        return False
+    if not re.fullmatch(state.lower()+r'-gis-[0-9a-f]{20}', row['id']):
+        return False
+    if state == 'PA':
+        valid = re.fullmatch(r'(?:Section .+ \(PFBC .+\)|Natural reproduction reach \(PFBC .+: .+ to .+\))', section)
+    else:
+        valid = re.fullmatch(r'(?:Mapped stocked section|Management section) \d+', section)
+    if not valid:
+        return False
+    return all((m[1] or '').strip().casefold() != section.strip().casefold() for m in matches)
+
+
 def import_directory(conn, records, dry_run=True):
     conn.execute('SAVEPOINT directory_import')
     count=0; access_count=0; seen=set()
@@ -60,8 +90,8 @@ def import_directory(conn, records, dry_run=True):
             if existing and (existing[1]!=row['state'] or existing[2].casefold()!=row['name'].casefold()): raise ValueError('Existing ID conflicts with name or state')
             if existing and any(existing[i] and row.get(k) and existing[i].strip().casefold()!=row[k].strip().casefold() for i,k in ((3,"county"),(4,"section_name"))): raise ValueError("Existing ID conflicts with county or section")
             if not existing:
-                matches=conn.execute('SELECT id FROM streams WHERE state=? AND lower(trim(name))=lower(trim(?)) AND lower(trim(county))=lower(trim(?))',(row['state'],row['name'],row.get('county',''))).fetchall()
-                if matches: raise ValueError(f'Possible duplicate {row["name"]}; review existing IDs: {matches}')
+                matches=conn.execute('SELECT id,section_name FROM streams WHERE state=? AND lower(trim(name))=lower(trim(?)) AND lower(trim(county))=lower(trim(?))',(row['state'],row['name'],row.get('county',''))).fetchall()
+                if matches and not distinct_agency_section(row,matches): raise ValueError(f'Possible duplicate {row["name"]}; review existing IDs: {[m[0] for m in matches]}')
             for k in ('county','region','species','regulations','description','default_stocking_schedule'): row.setdefault(k,'')
             row.setdefault('water_type',kind)
             insert(conn,'streams',row); count+=1

@@ -7,6 +7,7 @@ import os
 import secrets
 import time
 import threading
+from contextlib import closing
 from http.cookies import SimpleCookie
 import json
 import mimetypes
@@ -804,12 +805,40 @@ def main() -> None:
     server = create_app_server(host=args.host, port=args.port, db_path=DB_PATH)
     if args.refresh_stocking:
         refresh_all_agencies(DB_PATH)
+    stocking_stop = threading.Event()
+    def daily_wv_refresh():
+        # Wait briefly after startup; try at most once per day while the service runs.
+        if stocking_stop.wait(30):
+            return
+        while not stocking_stop.is_set():
+            try:
+                with closing(get_connection(DB_PATH)) as conn:
+                    row = conn.execute("SELECT last_attempt_at FROM agency_status WHERE state='WV'").fetchone()
+                last = None
+                if row and row[0]:
+                    from datetime import datetime, timezone
+                    try:
+                        last = datetime.fromisoformat(str(row[0]).replace('Z','+00:00'))
+                        if last.tzinfo is None:
+                            last = last.replace(tzinfo=timezone.utc)
+                        last = last.timestamp()
+                    except ValueError:
+                        pass
+                if last is None or time.time()-last >= 86400:
+                    refresh_all_agencies(DB_PATH, states=('WV',))
+            except Exception as exc:
+                print(f"WV stocking background refresh deferred: {type(exc).__name__}", flush=True)
+            if stocking_stop.wait(3600):
+                return
+    if os.environ.get('RTF_AUTO_WV_STOCKING','1') != '0':
+        threading.Thread(target=daily_wv_refresh, name='wv-stocking', daemon=True).start()
     print(f"Regional Trout Finder listening on http://{args.host}:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stocking_stop.set()
         server.server_close()
 
 

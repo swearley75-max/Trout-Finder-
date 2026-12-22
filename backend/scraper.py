@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
+import os
+from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,9 @@ import requests
 from .config import AGENCIES, DB_PATH, STOCKING_CACHE_JSON
 from .db import get_connection, init_db, utc_now_iso
 from .seed_data import STREAMS_CATALOG, seed_streams
+from .wv_stocking import fetch_wv_stocking
+
+_REFRESH_LOCK = threading.Lock()
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -241,6 +247,8 @@ def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12, cat
     agency_code = meta["code"]
     official_url = meta["official_url"]
     last_error = ""
+    if state == "WV":
+        return fetch_wv_stocking(meta, catalog if catalog is not None else STREAMS_CATALOG, fetched_at, timeout)
 
     session = requests.Session()
     session.headers.update(
@@ -308,17 +316,24 @@ def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12, cat
 def refresh_all_agencies(
     db_path: Path | None = None,
     json_cache_path: Path | None = None,
+    *, states=None,
 ) -> dict[str, Any]:
+    with _REFRESH_LOCK:
+        return _refresh_impl(db_path, json_cache_path, states)
+
+def _refresh_impl(db_path, json_cache_path, states):
     """Pull latest stocking statuses from WVDNR, PFBC, MDDNR, and ODNR, update SQLite & JSON cache."""
     init_db(db_path)
     refreshed_at = utc_now_iso()
     summary_by_state: dict[str, Any] = {}
 
-    with get_connection(db_path) as conn:
+    with closing(get_connection(db_path)) as conn, conn:
         seed_streams(conn)
-        catalog = [dict(r) for r in conn.execute("SELECT id, name, state FROM streams")]
+        catalog = [dict(r) for r in conn.execute("SELECT id, name, state, county, water_type, is_stocked FROM streams")]
 
         for state, meta in AGENCIES.items():
+            if states is not None and state not in states:
+                continue
             res = fetch_single_agency(state, meta, catalog=catalog)
             prev = conn.execute(
                 "SELECT last_success_at, records_found FROM agency_status WHERE state = ?",
@@ -334,8 +349,9 @@ def refresh_all_agencies(
                     (stream_id, state, water_name, county, species, stocked_date, status_text, source, source_url, fetched_at)
                     SELECT :stream_id, :state, :water_name, :county, :species, :stocked_date, :status_text, :source, :source_url, :fetched_at
                     WHERE NOT EXISTS (SELECT 1 FROM stocking_events WHERE state=:state
-                    AND water_name=:water_name AND stocked_date=:stocked_date
-                    AND status_text=:status_text AND source=:source)
+                    AND stocked_date=:stocked_date AND source=:source AND
+                    ((:state='WV' AND :stream_id IS NOT NULL AND stream_id=:stream_id)
+                    OR (:state!='WV' AND water_name=:water_name AND status_text=:status_text)))
                     """,
                     res["events"],
                 )
@@ -371,8 +387,15 @@ def refresh_all_agencies(
                 k: v for k, v in res.items() if k != "events"
             }
             summary_by_state[state]["cached_records"] = records_count
+            conn.commit()
 
         conn.commit()
+
+        for old in conn.execute("SELECT * FROM agency_status"):
+            if old["state"] not in summary_by_state:
+                data = dict(old)
+                data["cached_records"] = data["records_found"]
+                summary_by_state[old["state"]] = data
 
         all_events = [
             dict(r)
@@ -389,7 +412,9 @@ def refresh_all_agencies(
     }
     target_json = Path(json_cache_path) if json_cache_path else STOCKING_CACHE_JSON
     target_json.parent.mkdir(parents=True, exist_ok=True)
-    target_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temp = target_json.with_name(target_json.name + ".tmp")
+    temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(temp, target_json)
     return payload
 
 

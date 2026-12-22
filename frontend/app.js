@@ -189,7 +189,7 @@ function renderStockingPanel(stream) {
   events.forEach((ev) => {
     eventsHtml += `
       <div class="stocking-event-item">
-        <strong>${stream.state==="WV"?"Reported completed stocking":"Dated agency notice; completion unverified"} (${escapeHtml(ev.stocked_date)}):</strong> ${escapeHtml(ev.status_text)}
+        <strong>${(stream.state==="WV"||(stream.state==="MD"&&ev.source==="MDDNR"&&/^MDDNR reported [\d,]+ trout stocked\./.test(ev.status_text||"")))?"Reported completed stocking":"Dated agency notice; completion unverified"} (${escapeHtml(ev.stocked_date)}):</strong> ${escapeHtml(ev.status_text)}
       </div>
     `;
   });

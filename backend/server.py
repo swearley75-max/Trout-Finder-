@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
+import secrets
+import time
+import threading
+from http.cookies import SimpleCookie
 import json
 import mimetypes
 import re
@@ -88,6 +93,11 @@ def build_streams_search_response(
 
             enriched_aps: list[dict[str, Any]] = []
             for ap in raw_aps:
+                if ap["lat"] is None or ap["lon"] is None:
+                    enriched_aps.append({**ap, "distance_miles": None, "drive_miles": None,
+                        "drive_minutes": None, "drive_time_text": "Unknown", "coordinates_text": "Unavailable",
+                        "google_maps_url": ""})
+                    continue
                 dist = haversine_miles(
                     origin["lat"], origin["lon"], ap["lat"], ap["lon"]
                 )
@@ -110,15 +120,15 @@ def build_streams_search_response(
                     }
                 )
 
-            enriched_aps.sort(key=lambda a: a["distance_miles"])
-            if enriched_aps:
+            enriched_aps.sort(key=lambda a: (a["distance_miles"] is None, a["distance_miles"] or 0))
+            if enriched_aps and enriched_aps[0]["distance_miles"] is not None:
                 nearest_dist = enriched_aps[0]["distance_miles"]
                 nearest_drive = {
                     "drive_miles": enriched_aps[0]["drive_miles"],
                     "drive_minutes": enriched_aps[0]["drive_minutes"],
                     "drive_time_text": enriched_aps[0]["drive_time_text"],
                 }
-            else:
+            elif s["lat"] is not None and s["lon"] is not None:
                 raw_d = haversine_miles(
                     origin["lat"], origin["lon"], s["lat"], s["lon"]
                 )
@@ -126,7 +136,11 @@ def build_streams_search_response(
                 nearest_dist = d_est["straight_miles"]
                 nearest_drive = d_est
 
-            if nearest_dist <= radius_miles:
+            else:
+                nearest_dist = None
+                nearest_drive = {"drive_miles": None, "drive_minutes": None, "drive_time_text": "Unknown"}
+
+            if nearest_dist is not None and nearest_dist <= radius_miles:
                 st = s["state"]
                 state_counts[st] = state_counts.get(st, 0) + 1
                 if state_filter != "ALL" and st != state_filter:
@@ -220,6 +234,77 @@ def build_streams_search_response(
 
 class TroutFinderRequestHandler(BaseHTTPRequestHandler):
     db_path: Path = DB_PATH
+    _sessions = {}
+    _auth_lock = threading.Lock()
+    _attempts = []
+
+    def _owner(self):
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+            token = cookie["rtf_owner"].value
+        except (KeyError, ValueError):
+            return False
+        with self._auth_lock:
+            return self._sessions.get(token, 0) > time.monotonic()
+
+    def _auth_response(self, status, payload, cookie=None):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _require_owner(self):
+        if self._owner():
+            return True
+        self._send_json(401, {"error": "Owner login required"})
+        return False
+
+    def _auth_post(self, path):
+        if self.headers.get("X-RTF-Request") != "1":
+            self._send_json(403, {"error": "Invalid request"})
+            return
+        if path == "/api/auth/logout":
+            try:
+                c = SimpleCookie(self.headers.get("Cookie", ""))
+                with self._auth_lock:
+                    self._sessions.pop(c["rtf_owner"].value, None)
+            except (KeyError, ValueError):
+                pass
+            self._auth_response(200, {"owner": False}, "rtf_owner=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
+            return
+        password = os.environ.get("RTF_OWNER_PASSWORD", "")
+        if len(password) < 16:
+            self._send_json(503, {"error": "Owner login not configured"})
+            return
+        now = time.monotonic()
+        with self._auth_lock:
+            self._attempts[:] = [t for t in self._attempts if now-t < 300]
+            if len(self._attempts) >= 10:
+                self._send_json(429, {"error": "Too many attempts; try again in five minutes"})
+                return
+            self._attempts.append(now)
+        try:
+            if not 0 < int(self.headers.get("Content-Length", "0")) <= 4096:
+                raise ValueError()
+            supplied = self._read_json_body().get("password", "")
+            valid = isinstance(supplied, str) and secrets.compare_digest(supplied.encode(), password.encode())
+        except (ValueError, AttributeError):
+            valid = False
+        if not valid:
+            self._send_json(401, {"error": "Invalid password"})
+            return
+        token = secrets.token_urlsafe(32)
+        with self._auth_lock:
+            for key in list(self._sessions):
+                if self._sessions[key] <= now:
+                    del self._sessions[key]
+            self._sessions[token] = now + 43200
+        self._auth_response(200, {"owner": True}, f"rtf_owner={token}; Path=/; Max-Age=43200; Secure; HttpOnly; SameSite=Strict")
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # Concise server logging
@@ -253,7 +338,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
     def _serve_static(self, rel_path: str) -> None:
         clean = rel_path.lstrip("/") or "index.html"
         target = (FRONTEND_DIR / clean).resolve()
-        if not str(target).startswith(str(FRONTEND_DIR.resolve())) or not target.is_file():
+        if clean not in {"index.html", "app.js", "styles.css"} or not target.is_file():
             target = (FRONTEND_DIR / "index.html").resolve()
         ctype, _ = mimetypes.guess_type(str(target))
         data = target.read_bytes()
@@ -268,6 +353,12 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
 
+        if path == "/api/auth/status":
+            self._send_json(200, {"owner": self._owner()})
+            return
+        if path.startswith("/api/") and not (path in {"/api/health", "/api/streams", "/api/streams/catalog", "/api/agencies"} or path.startswith("/api/usgs/")):
+            if not self._require_owner():
+                return
         if not path.startswith("/api/"):
             self._serve_static(path)
             return
@@ -285,8 +376,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                         "status": "ok",
                         "streams_count": s_cnt,
                         "zip_codes_count": z_cnt,
-                        "trip_logs_count": l_cnt,
-                        "settings": settings,
+
                     },
                 )
                 return
@@ -303,22 +393,37 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                     state_filter=state_filter,
                     include_usgs=live_usgs,
                 )
+                if not self._owner():
+                    for stream in payload.get("streams", []):
+                        stream.pop("trip_log_count", None)
                 self._send_json(status, payload)
                 return
 
             if path == "/api/streams/catalog":
                 with get_connection(self.db_path) as conn:
                     s_rows = conn.execute(
-                        "SELECT id, name, state, county, usgs_site_id, usgs_site_name FROM streams ORDER BY state, name"
+                        "SELECT * FROM streams ORDER BY state, name"
                     ).fetchall()
                     ap_rows = conn.execute(
-                        "SELECT id, stream_id, name, lat, lon FROM access_points ORDER BY name"
+                        "SELECT * FROM access_points ORDER BY name"
                     ).fetchall()
                 ap_map: dict[str, list[dict[str, Any]]] = {}
                 for ap in ap_rows:
                     ap_map.setdefault(ap["stream_id"], []).append(dict(ap))
+                with get_connection(self.db_path) as conn:
+                    agencies = {r["state"]: dict(r) for r in conn.execute("SELECT * FROM agency_status")}
+                    events = {}
+                    for r in conn.execute("SELECT * FROM stocking_events WHERE stream_id IS NOT NULL ORDER BY stocked_date DESC, id DESC"):
+                        bucket = events.setdefault(r["stream_id"], [])
+                        if len(bucket) < 3:
+                            bucket.append(dict(r))
                 catalog = [
-                    {**dict(s), "access_points": ap_map.get(s["id"], [])}
+                    {**dict(s), "access_points": ap_map.get(s["id"], []),
+                     "stocking": {"agency_code": agencies.get(s["state"], {}).get("agency_code", s["state"]),
+                                  "official_url": agencies.get(s["state"], {}).get("official_url", ""),
+                                  "last_refreshed_at": agencies.get(s["state"], {}).get("last_attempt_at", ""),
+                                  "default_schedule": s["default_stocking_schedule"],
+                                  "stream_events": events.get(s["id"], [])}}
                     for s in s_rows
                 ]
                 self._send_json(HTTPStatus.OK, {"streams": catalog})
@@ -429,6 +534,14 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if self.headers.get("X-RTF-Request") != "1":
+            self._send_json(403, {"error": "Invalid request"})
+            return
+        if path in {"/api/auth/login", "/api/auth/logout"}:
+            self._auth_post(path)
+            return
+        if not self._require_owner():
+            return
 
         try:
             if path == "/api/agencies/refresh":
@@ -641,6 +754,11 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if self.headers.get("X-RTF-Request") != "1":
+            self._send_json(403, {"error": "Invalid request"})
+            return
+        if not self._require_owner():
+            return
         if path.startswith("/api/logs/"):
             raw_id = path.split("/api/logs/", 1)[1].strip("/")
             if not raw_id.isdigit():
@@ -683,14 +801,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    init_db(DB_PATH)
-    with get_connection(DB_PATH) as conn:
-        seed_streams(conn)
-
+    server = create_app_server(host=args.host, port=args.port, db_path=DB_PATH)
     if args.refresh_stocking:
         refresh_all_agencies(DB_PATH)
-
-    server = create_app_server(host=args.host, port=args.port, db_path=DB_PATH)
     print(f"Regional Trout Finder listening on http://{args.host}:{args.port}")
     try:
         server.serve_forever()

@@ -139,14 +139,14 @@ STREAM_ALIASES: dict[str, list[str]] = {
 }
 
 
-def _build_stream_keywords(state: str) -> list[tuple[str, str, list[str]]]:
+def _build_stream_keywords(state: str, catalog=None) -> list[tuple[str, str, list[str]]]:
     """Return [(stream_id, canonical_name, match_phrases)] for streams in the given state."""
     items = []
-    for s in STREAMS_CATALOG:
+    for s in (STREAMS_CATALOG if catalog is None else catalog):
         if s["state"] != state:
             continue
         base_name = s["name"].split("(")[0].strip()
-        phrases = list(STREAM_ALIASES.get(s["id"], []))
+        phrases = []  # Avoid ambiguous town and partial-name aliases.
         if base_name.lower() not in phrases:
             phrases.insert(0, base_name.lower())
         items.append((s["id"], s["name"], phrases))
@@ -159,14 +159,15 @@ def parse_agency_html(
     html: str,
     source_url: str,
     fetched_at: str,
+    catalog=None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Parse agency HTML into structured stocking events and an agency summary message."""
     parser = StructuredTextExtractor()
     parser.feed(html)
 
-    keywords = _build_stream_keywords(state)
+    keywords = _build_stream_keywords(state, catalog)
     events: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str]] = set()
+    seen_keys: set[tuple[str, str, str]] = set()
 
     candidates: list[str] = []
     for row in parser.rows:
@@ -193,31 +194,25 @@ def parse_agency_html(
         "ct",
     )
 
-    last_seen_heading_date = ""
-    for b in parser.blocks[:25]:
-        d = _extract_date(b)
-        if d and ("stock" in b.lower() or "trout" in b.lower() or "updated" in b.lower()):
-            last_seen_heading_date = d
-            break
-
     for line in candidates:
         low = line.lower()
         matched_stream_id = None
         matched_water_name = ""
-        for sid, sname, phrases in keywords:
-            if any(p in low for p in phrases):
-                matched_stream_id = sid
-                matched_water_name = sname
-                break
+        if re.search(r"\b(lake|pond|reservoir)\b", low):
+            continue
+        matches = [(sid, name) for sid, name, phrases in keywords
+                   if any(re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", low) for p in phrases)]
+        if len(matches) == 1:
+            matched_stream_id, matched_water_name = matches[0]
 
         if not matched_stream_id and not any(term in low for term in trout_terms):
             continue
 
-        found_date = _extract_date(line) or (last_seen_heading_date if matched_stream_id else "")
-        if matched_stream_id or (found_date and ("stock" in low or "trout" in low or "release" in low)):
+        found_date = _extract_date(line)
+        if found_date and (matched_stream_id or ("stock" in low or "trout" in low or "release" in low)):
             water_label = matched_water_name or f"{agency_code} Statewide Update"
             snippet = line[:210] + ("..." if len(line) > 210 else "")
-            dedup_key = (water_label, snippet[:80])
+            dedup_key = (water_label, found_date, line)
             if dedup_key in seen_keys:
                 continue
             seen_keys.add(dedup_key)
@@ -228,21 +223,19 @@ def parse_agency_html(
                     "water_name": water_label,
                     "county": "",
                     "species": "Trout",
-                    "stocked_date": found_date or "Current Season",
+                    "stocked_date": found_date,
                     "status_text": snippet,
                     "source": agency_code,
                     "source_url": source_url,
                     "fetched_at": fetched_at,
                 }
             )
-            if len(events) >= 50:
-                break
 
     page_title = " ".join(parser.title.split())[:100] or f"{agency_code} Stocking Portal"
     return events, page_title
 
 
-def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12) -> dict[str, Any]:
+def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12, catalog=None) -> dict[str, Any]:
     """Fetch & parse a single state wildlife agency's stocking page with graceful fallback."""
     fetched_at = utc_now_iso()
     agency_code = meta["code"]
@@ -271,6 +264,7 @@ def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12) -> 
                 html=resp.text,
                 source_url=resp.url or url,
                 fetched_at=fetched_at,
+                catalog=catalog,
             )
 
             if events:
@@ -284,27 +278,12 @@ def fetch_single_agency(state: str, meta: dict[str, Any], timeout: int = 12) -> 
                     "last_attempt_at": fetched_at,
                     "last_success_at": fetched_at,
                     "records_found": len(events),
-                    "message": f"Verified {page_title} ({len(events)} stocking notices parsed).",
+                    "message": f"Parsed {page_title} ({len(events)} dated notices; completion not verified).",
                     "events": events,
                 }
             else:
-                # Page reached (e.g. dynamic JS portal or off-week daily notice), return clean portal-verified fallback
-                return {
-                    "state": state,
-                    "agency_code": agency_code,
-                    "agency_name": meta["name"],
-                    "official_url": official_url,
-                    "scrape_url": resp.url or url,
-                    "status": "portal_fallback",
-                    "last_attempt_at": fetched_at,
-                    "last_success_at": fetched_at,
-                    "records_found": 0,
-                    "message": (
-                        f"Reached {page_title}; dynamic/interactive schedule active. "
-                        f"Showing regional schedule notes + direct {agency_code} official link."
-                    ),
-                    "events": [],
-                }
+                last_error = "Page reached but no dated notices parsed"
+                continue
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {exc}"
 
@@ -337,9 +316,10 @@ def refresh_all_agencies(
 
     with get_connection(db_path) as conn:
         seed_streams(conn)
+        catalog = [dict(r) for r in conn.execute("SELECT id, name, state FROM streams")]
 
         for state, meta in AGENCIES.items():
-            res = fetch_single_agency(state, meta)
+            res = fetch_single_agency(state, meta, catalog=catalog)
             prev = conn.execute(
                 "SELECT last_success_at, records_found FROM agency_status WHERE state = ?",
                 (state,),
@@ -348,16 +328,18 @@ def refresh_all_agencies(
             last_success = res["last_success_at"] or (prev["last_success_at"] if prev else None)
 
             if res["events"]:
-                conn.execute("DELETE FROM stocking_events WHERE state = ?", (state,))
                 conn.executemany(
                     """
                     INSERT INTO stocking_events
                     (stream_id, state, water_name, county, species, stocked_date, status_text, source, source_url, fetched_at)
-                    VALUES (:stream_id, :state, :water_name, :county, :species, :stocked_date, :status_text, :source, :source_url, :fetched_at)
+                    SELECT :stream_id, :state, :water_name, :county, :species, :stocked_date, :status_text, :source, :source_url, :fetched_at
+                    WHERE NOT EXISTS (SELECT 1 FROM stocking_events WHERE state=:state
+                    AND water_name=:water_name AND stocked_date=:stocked_date
+                    AND status_text=:status_text AND source=:source)
                     """,
                     res["events"],
                 )
-                records_count = len(res["events"])
+                records_count = conn.execute("SELECT COUNT(*) FROM stocking_events WHERE state=?", (state,)).fetchone()[0]
             else:
                 existing_cnt = conn.execute(
                     "SELECT COUNT(*) AS cnt FROM stocking_events WHERE state = ?",

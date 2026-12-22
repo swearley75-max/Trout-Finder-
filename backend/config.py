@@ -1,15 +1,19 @@
 """Configuration constants and official state agency endpoints for Regional Trout Finder."""
 
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
+BUNDLED_DATA_DIR = PROJECT_ROOT / "data"
+# Render must use its persistent disk; local development retains the project data folder.
+ON_RENDER = os.environ.get("RENDER", "").lower() == "true"
+DATA_DIR = Path(os.environ.get("TROUT_DATA_DIR") or ("/var/data" if ON_RENDER else BUNDLED_DATA_DIR))
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 DB_PATH = DATA_DIR / "trout_finder.db"
-ZIPS_CSV_PATH = DATA_DIR / "us_zips.csv"
+# ZIP reference data is shipped with the application, not the writable database.
+ZIPS_CSV_PATH = BUNDLED_DATA_DIR / "us_zips.csv"
 STOCKING_CACHE_JSON = DATA_DIR / "stocking_cache.json"
-
-DEFAULT_BACKUP_DIR = Path("/storage/emulated/10/Documents/RegionalTroutFinder-Backup")
+DEFAULT_BACKUP_DIR = DATA_DIR / "backups" if ON_RENDER or os.environ.get("TROUT_DATA_DIR") else Path("/storage/emulated/10/Documents/RegionalTroutFinder-Backup")
 DEFAULT_RADIUS_MILES = 200.0
 USGS_CACHE_TTL_SECONDS = 600  # 10 minutes
 

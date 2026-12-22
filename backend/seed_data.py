@@ -831,10 +831,11 @@ def seed_streams(conn: sqlite3.Connection) -> int:
     for s in STREAMS_CATALOG:
         conn.execute(
             """
-            INSERT OR REPLACE INTO streams
+            INSERT INTO streams
             (id, name, state, county, region, water_type, species, regulations,
              usgs_site_id, usgs_site_name, lat, lon, road_factor, description, default_stocking_schedule)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO NOTHING
             """,
             (
                 s["id"],
@@ -847,8 +848,8 @@ def seed_streams(conn: sqlite3.Connection) -> int:
                 s["regulations"],
                 s.get("usgs_site_id", ""),
                 s.get("usgs_site_name", ""),
-                float(s["lat"]),
-                float(s["lon"]),
+                float(s["lat"]) if s.get("lat") is not None else None,
+                float(s["lon"]) if s.get("lon") is not None else None,
                 float(s.get("road_factor", 1.30)),
                 s["description"],
                 s["default_stocking_schedule"],
@@ -857,16 +858,17 @@ def seed_streams(conn: sqlite3.Connection) -> int:
         for ap in s["access_points"]:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO access_points
+                INSERT INTO access_points
                 (id, stream_id, name, lat, lon, parking_notes, amenities)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO NOTHING
                 """,
                 (
                     ap["id"],
                     s["id"],
                     ap["name"],
-                    float(ap["lat"]),
-                    float(ap["lon"]),
+                    float(ap["lat"]) if ap.get("lat") is not None else None,
+                    float(ap["lon"]) if ap.get("lon") is not None else None,
                     ap["parking_notes"],
                     ap.get("amenities", ""),
                 ),

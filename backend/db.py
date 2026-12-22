@@ -52,21 +52,36 @@ CREATE TABLE IF NOT EXISTS streams (
     regulations TEXT NOT NULL,
     usgs_site_id TEXT DEFAULT '',
     usgs_site_name TEXT DEFAULT '',
-    lat REAL NOT NULL,
-    lon REAL NOT NULL,
+    lat REAL,
+    lon REAL,
     road_factor REAL DEFAULT 1.32,
     description TEXT NOT NULL,
-    default_stocking_schedule TEXT NOT NULL
+    default_stocking_schedule TEXT NOT NULL,
+    is_stocked INTEGER,
+    is_wild INTEGER,
+    section_name TEXT DEFAULT '',
+    regulation_type TEXT DEFAULT '',
+    artificial_lures_allowed INTEGER,
+    fly_fishing_only INTEGER,
+    source_url TEXT DEFAULT '',
+    last_verified TEXT DEFAULT '',
+    coordinate_status TEXT DEFAULT 'unknown'
 );
 
 CREATE TABLE IF NOT EXISTS access_points (
     id TEXT PRIMARY KEY,
     stream_id TEXT NOT NULL REFERENCES streams(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    lat REAL NOT NULL,
-    lon REAL NOT NULL,
+    lat REAL,
+    lon REAL,
     parking_notes TEXT NOT NULL,
-    amenities TEXT DEFAULT ''
+    amenities TEXT DEFAULT '',
+    access_type TEXT DEFAULT 'unknown',
+    directions TEXT DEFAULT '',
+    road_name TEXT DEFAULT '',
+    source_url TEXT DEFAULT '',
+    last_verified TEXT DEFAULT '',
+    coordinate_status TEXT DEFAULT 'unknown'
 );
 
 CREATE INDEX IF NOT EXISTS idx_access_stream ON access_points(stream_id);
@@ -140,10 +155,42 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 
+def migrate_directory(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy coordinate constraints without deleting related records."""
+    tables = ("streams", "access_points")
+    if all(not any(r["name"] in ("lat", "lon") and r["notnull"] for r in conn.execute(f"PRAGMA table_info({t})")) and any(r["name"] == "coordinate_status" for r in conn.execute(f"PRAGMA table_info({t})")) for t in tables):
+        return
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for t in reversed(tables):
+            conn.execute(f"ALTER TABLE {t} RENAME TO {t}_legacy")
+        for t in tables:
+            start = SCHEMA_SQL.index(f"CREATE TABLE IF NOT EXISTS {t} (")
+            end = SCHEMA_SQL.index(";", start)
+            conn.execute(SCHEMA_SQL[start:end])
+            old = {r["name"] for r in conn.execute(f"PRAGMA table_info({t}_legacy)")}
+            cols = ", ".join(r["name"] for r in conn.execute(f"PRAGMA table_info({t})") if r["name"] in old)
+            conn.execute(f"INSERT INTO {t} ({cols}) SELECT {cols} FROM {t}_legacy")
+        for t in reversed(tables):
+            conn.execute(f"DROP TABLE {t}_legacy")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_access_stream ON access_points(stream_id)")
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("Directory migration failed foreign key check")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def init_db(db_path: Path | None = None, load_zips: bool = True) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        migrate_directory(conn)
 
         # Ensure default settings exist
         defaults = {
@@ -158,6 +205,10 @@ def init_db(db_path: Path | None = None, load_zips: bool = True) -> None:
                 "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
                 (k, v),
             )
+
+        # Migrate only the obsolete Android default, preserving custom settings.
+        if DEFAULT_BACKUP_DIR == DATA_DIR / "backups":
+            conn.execute("UPDATE app_settings SET value=? WHERE key='backup_dir' AND value=?", (str(DEFAULT_BACKUP_DIR), "/storage/emulated/10/Documents/RegionalTroutFinder-Backup"))
 
         # Seed agency_status rows if missing
         for state, meta in AGENCIES.items():

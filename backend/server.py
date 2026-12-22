@@ -63,7 +63,7 @@ def build_streams_search_response(
         ap_rows = conn.execute("SELECT * FROM access_points").fetchall()
         agency_rows = conn.execute("SELECT * FROM agency_status").fetchall()
         event_rows = conn.execute(
-            "SELECT * FROM stocking_events ORDER BY id ASC"
+            "SELECT * FROM stocking_events ORDER BY stocked_date DESC, id DESC"
         ).fetchall()
         schedule_map = read_schedules(conn)
         log_counts_rows = conn.execute(
@@ -813,14 +813,14 @@ def main() -> None:
     stocking_stop = threading.Event()
     def daily_refresh(state):
         # Wait briefly after startup; try at most once per day while the service runs.
-        if stocking_stop.wait(30 if state=="WV" else 90):
+        if stocking_stop.wait({"WV":30,"MD":60,"PA":90}[state]):
             return
         while not stocking_stop.is_set():
             try:
                 with closing(get_connection(DB_PATH)) as conn:
                     row = conn.execute("SELECT last_attempt_at,message FROM agency_status WHERE state=?", (state,)).fetchone()
                 last = None
-                if row and row[0] and (state!="PA" or str(row[1]).startswith("PFBC ")):
+                if row and row[0] and (state=="WV" or str(row[1]).startswith({"PA":"PFBC ","MD":"MDDNR completed stocking"}[state])):
                     from datetime import datetime, timezone
                     try:
                         last = datetime.fromisoformat(str(row[0]).replace('Z','+00:00'))
@@ -830,8 +830,8 @@ def main() -> None:
                     except ValueError:
                         pass
                 if last is None or time.time()-last >= 86400:
-                    if state=='WV':
-                        refresh_all_agencies(DB_PATH, states=('WV',))
+                    if state in ('WV','MD'):
+                        refresh_all_agencies(DB_PATH, states=(state,))
                     else:
                         refresh_pa(DB_PATH)
             except Exception as exc:
@@ -840,6 +840,8 @@ def main() -> None:
                 return
     if os.environ.get('RTF_AUTO_WV_STOCKING','1') != '0':
         threading.Thread(target=daily_refresh, args=('WV',), name='wv-stocking', daemon=True).start()
+    if os.environ.get("RTF_AUTO_MD_STOCKING","1") != "0":
+        threading.Thread(target=daily_refresh, args=("MD",), name="md-stocking", daemon=True).start()
     if os.environ.get("RTF_AUTO_PA_SCHEDULE","1") != "0":
         threading.Thread(target=daily_refresh, args=("PA",), name="pa-schedule", daemon=True).start()
     print(f"Regional Trout Finder listening on http://{args.host}:{args.port}")

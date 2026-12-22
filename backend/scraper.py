@@ -18,6 +18,7 @@ from .config import AGENCIES, DB_PATH, STOCKING_CACHE_JSON
 from .db import get_connection, init_db, utc_now_iso
 from .seed_data import STREAMS_CATALOG, seed_streams
 from .wv_stocking import fetch_wv_stocking
+from .md_stocking import fetch_md_stocking, exclude_conflicts
 
 _REFRESH_LOCK = threading.Lock()
 
@@ -337,7 +338,17 @@ def _refresh_impl(db_path, json_cache_path, states):
             if state == "PA":
                 # PA scheduled data is maintained by the dedicated background collector.
                 continue
-            res = fetch_single_agency(state, meta, catalog=catalog)
+            if state == "MD":
+                mapping_path = Path(db_path or DB_PATH).parent / "md_stocking_locations.json"
+                res = fetch_md_stocking(meta, catalog, refreshed_at, mapping_path)
+                if res["events"]:
+                    prior = [dict(r) for r in conn.execute("SELECT stream_id,stocked_date,status_text FROM stocking_events WHERE state='MD' AND source='MDDNR'")]
+                    res["events"], held = exclude_conflicts(res["events"], prior)
+                    res["records_found"] = len(res["events"])
+                    if held:
+                        res["message"] += f" {held} revised or ambiguous same-day reports held."
+            else:
+                res = fetch_single_agency(state, meta, catalog=catalog)
             prev = conn.execute(
                 "SELECT last_success_at, records_found FROM agency_status WHERE state = ?",
                 (state,),
@@ -354,7 +365,8 @@ def _refresh_impl(db_path, json_cache_path, states):
                     WHERE NOT EXISTS (SELECT 1 FROM stocking_events WHERE state=:state
                     AND stocked_date=:stocked_date AND source=:source AND
                     ((:state='WV' AND :stream_id IS NOT NULL AND stream_id=:stream_id)
-                    OR (:state!='WV' AND water_name=:water_name AND status_text=:status_text)))
+                    OR (:state='MD' AND stream_id=:stream_id AND status_text=:status_text)
+                    OR (:state NOT IN ('WV','MD') AND water_name=:water_name AND status_text=:status_text)))
                     """,
                     res["events"],
                 )

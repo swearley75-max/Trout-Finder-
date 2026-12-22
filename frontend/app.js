@@ -146,6 +146,37 @@ function renderUsgsPanel(stream) {
  return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
 }
 
+function renderPaSchedule(stream) {
+  if (stream.state !== 'PA') return '';
+  const schedules = (stream.stocking || {}).scheduled_entries || [];
+  const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const datePart = type => (today.find(x=>x.type===type)||{}).value || '';
+  const isoToday = datePart('year')+'-'+datePart('month')+'-'+datePart('day');
+  if (!schedules.length) return '<p class="meta-line">No matched PFBC schedule for this stream section. See the official schedule.</p>';
+  const sorted = [...schedules].sort((a,b)=>{
+    const aFuture=a.scheduled_date>=isoToday, bFuture=b.scheduled_date>=isoToday;
+    if(aFuture!==bFuture) return aFuture?-1:1;
+    return aFuture?a.scheduled_date.localeCompare(b.scheduled_date):b.scheduled_date.localeCompare(a.scheduled_date);
+  });
+  const rows = sorted.map(r=>{
+    const upcoming=r.scheduled_date>=isoToday;
+    const status=r.date_precision==='week'?'Scheduled week of':'Scheduled date';
+    const meetings=(r.meeting_details||[]).filter(m=>m.place||m.time||m.hatchery)
+      .map(m=>'<div class="meta-line">'+escapeHtml([m.place,m.time,m.hatchery?'Hatchery: '+m.hatchery:''].filter(Boolean).join(' • '))+'</div>').join('');
+    return `<div class="stocking-event-item"><strong>${status}: ${escapeHtml(r.scheduled_date)}</strong>
+      <div class="meta-line">${upcoming?'On schedule; subject to change':'Schedule date listed; completion unverified'}</div>
+      <div>${escapeHtml(r.species||'Species not specified')}</div>
+      ${meetings?'<div class="meta-line"><strong>Stocking crew meeting information — not verified fishing access:</strong></div>'+meetings:''}
+      ${(r.meeting_details||[]).length>1?'<div class="meta-line">Multiple agency listings; confirm details with PFBC.</div>':''}
+      ${r.upper_limit?'<div class="meta-line">Upper limit: '+escapeHtml(r.upper_limit)+'</div>':''}
+      ${r.lower_limit?'<div class="meta-line">Lower limit: '+escapeHtml(r.lower_limit)+'</div>':''}
+      <div class="meta-line">Schedule retrieved: ${escapeHtml(formatTimestamp(r.fetched_at))}</div></div>`;
+  }).join('');
+  return `<details class="info-box"><summary><strong>PFBC stocking schedule (${schedules.length})</strong></summary>
+    <p class="meta-line">Official planned stockings. Dates and weeks may change; no completed stockings are inferred.</p>
+    ${rows}<a class="official-link" href="https://fbweb.pa.gov/TroutStocking/" target="_blank" rel="noopener">Official PFBC schedule ↗</a></details>`;
+}
+
 function renderStockingPanel(stream) {
   const st = stream.stocking || {};
   const events = st.stream_events && st.stream_events.length > 0 ? st.stream_events : [];
@@ -158,7 +189,7 @@ function renderStockingPanel(stream) {
   events.forEach((ev) => {
     eventsHtml += `
       <div class="stocking-event-item">
-        <strong>${escapeHtml(ev.stocked_date)}:</strong> ${escapeHtml(ev.status_text)}
+        <strong>${stream.state==="WV"?"Reported completed stocking":"Dated agency notice; completion unverified"} (${escapeHtml(ev.stocked_date)}):</strong> ${escapeHtml(ev.status_text)}
       </div>
     `;
   });
@@ -178,6 +209,7 @@ function renderStockingPanel(stream) {
       </div>
       <p class="stocking-text">${escapeHtml(st.default_schedule || "No stream-specific stocking schedule available.")}</p>
       ${eventsHtml}
+      ${renderPaSchedule(stream)}
       ${safeUrl(st.official_url)?`<a class="official-link" href="${escapeHtml(safeUrl(st.official_url))}" target="_blank" rel="noopener">Official ${escapeHtml(st.agency_code)} Stocking Page &amp; Live Schedule ↗</a>`:''}
     </div>
   `;
@@ -486,7 +518,7 @@ async function loadAgenciesAndSettings() {
         <div class="meta-line">${escapeHtml(ag.message)}</div>
         <div class="meta-line" style="margin-top:4px;">
           Last Checked: <strong>${escapeHtml(formatTimestamp(ag.last_attempt_at))}</strong> •
-          Cached Notices: <strong>${ag.records_found || 0}</strong> •
+          ${ag.state==="PA"?"Cached schedule entries":"Cached notices"}: <strong>${ag.records_found || 0}</strong> •
           <a class="official-link" href="${escapeHtml(safeUrl(ag.official_url) || "#")}" target="_blank" rel="noopener">Official ${escapeHtml(ag.agency_code)} Page ↗</a>
         </div>
       </div>
@@ -581,11 +613,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("refresh-agencies-btn").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    btn.textContent = "Refreshing 4 State Agencies...";
+    btn.textContent = "Checking WV, MD and OH...";
     try {
       const response = await fetch("/api/agencies/refresh", { method: "POST" });
       if (!response.ok) return showToast("Stocking refresh failed.");
-      showToast("Refreshed WVDNR, PFBC, MDDNR, and ODNR stocking cache!");
+      showToast("WV, MD and OH checked. PA schedules update separately each day.");
       await loadAgenciesAndSettings();
       await performStreamSearch();
     } finally {

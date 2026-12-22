@@ -1,4 +1,4 @@
-!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -20,11 +20,12 @@
         </div>
         <div>
           <h1>Regional Trout Finder</h1>
-          <p class="subtitle">Cross-State Stocked Streams, Tailwaters, USGS Flows &amp; Angler Logbook (WV • PA • MD • OH)</p>
+          <p class="subtitle">Cross-State Stocked &amp; Wild Streams, Tailwaters, USGS Flows &amp; Angler Logbook (WV • PA • MD • OH)</p>
         </div>
       </div>
 
       <form id="zip-search-form" class="search-bar" autocomplete="off">
+        <div class="input-group"><label for="search-mode">Search mode</label><select id="search-mode"><option value="radius">ZIP radius</option><option value="directory">Statewide directory</option></select></div>
         <div class="input-group zip-input-wrap">
           <label for="zip-input">U.S. 5-Digit ZIP</label>
           <input
@@ -87,7 +88,13 @@
         </div>
       </div>
 
-      <div id="streams-loading" class="loading-card hidden">
+      <div class="directory-filters card">
+<div class="field"><label for="water-query">Stream name / county</label><input id="water-query" type="search"></div>
+<div class="field"><label for="trout-filter">Trout type</label><select id="trout-filter"><option value="all">All / unknown</option><option value="stocked">Stocked</option><option value="wild">Wild</option><option value="both">Both</option></select></div>
+<div class="field"><label for="species-filter">Species</label><select id="species-filter"><option value="">All</option><option>Brown</option><option>Rainbow</option><option>Brook</option><option>Steelhead</option></select></div>
+<div class="field"><label for="method-filter">Fishing method</label><select id="method-filter"><option value="">All / unknown</option><option value="spin">Artificial lures, not fly-only (confirmed)</option><option value="fly">Fly-only</option></select></div>
+<div class="field"><label for="reg-filter">Regulations contain</label><input id="reg-filter" type="search" placeholder="e.g. delayed harvest"></div>
+</div><div id="streams-loading" class="loading-card hidden">
         Querying streams, access points, and live USGS gauges...
       </div>
 
@@ -178,7 +185,7 @@
             <div class="log-controls-top">
               <div>
                 <h2>Saved Trip Entries</h2>
-                <p class="muted-text" id="backup-status-line">SQLite local DB + automatic Drive-folder backup enabled</p>
+                <p class="muted-text" id="backup-status-line">Server database — backup status not yet loaded</p>
               </div>
               <div class="export-buttons">
                 <a href="/api/logs/export?format=json" class="btn btn-outline btn-sm" download>Export JSON</a>
@@ -232,8 +239,8 @@
         <div class="card">
           <div class="card-header-row">
             <div>
-              <h2>Cross-Device Logbook Backup &amp; Sync</h2>
-              <p class="muted-text">Keep trip notes safe between your HP Googlebook 14 and Pixel 10 Pro XL.</p>
+              <h2>Logbook Backup &amp; Sync</h2>
+              <p class="muted-text">Server backups are not offsite backups. Export your logbook separately.</p>
             </div>
             <button type="button" id="run-backup-now-btn" class="btn btn-outline btn-sm">
               Back Up Now
@@ -244,12 +251,12 @@
             <div class="field checkbox-field">
               <label>
                 <input type="checkbox" id="setting-auto-backup" checked />
-                Automatic SQLite + JSON/CSV backup to Drive-synced folder on every log entry
+                Automatic SQLite + JSON/CSV backup to server folder on every log entry
               </label>
             </div>
             <div class="field">
-              <label for="setting-backup-dir">Synced Backup Folder Path</label>
-              <input type="text" id="setting-backup-dir" placeholder="/storage/emulated/10/Documents/RegionalTroutFinder-Backup" />
+              <label for="setting-backup-dir">Server Backup Folder Path</label>
+              <input type="text" id="setting-backup-dir" placeholder="/var/data/backups" />
             </div>
             <div class="field">
               <label for="setting-gsheets-url">Optional Google Sheets Apps Script Webhook URL</label>
@@ -266,4 +273,3 @@
   <script src="/app.js"></script>
 </body>
 </html>
-

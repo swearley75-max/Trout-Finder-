@@ -817,3 +817,14 @@ body {
   background: #fff5f4;
   color: #9c1c26;
 }
+.directory-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px;}
+.directory-filters .field {margin:0;min-width:0;}
+.directory-filters input,.directory-filters select {width:100%;min-width:0;}
+.stream-card {min-width:0;overflow-wrap:anywhere;}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {outline:3px solid #4285a8;outline-offset:2px;}
+@media(max-width:480px){.stream-top{flex-wrap:wrap}.search-bar{width:100%}.distance-pill{text-align:left}}
+
+.public-view #tab-btn-logbook, .public-view #tab-btn-status, .public-view .log-here-btn {display:none!important;}
+
+.temp-low,.temp-caution,.temp-elevated,.temp-high,.temp-neutral {padding:.45rem .6rem;border-radius:.35rem;font-weight:600;}
+.temp-low{background:#e1f4e5;color:#174c2b}.temp-caution{background:#fff3c4;color:#604600}.temp-elevated{background:#ffe5cd;color:#773800}.temp-high{background:#fce0e0;color:#8a2020}.temp-neutral{background:#eee;color:#444}

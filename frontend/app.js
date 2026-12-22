@@ -41,6 +41,7 @@ function showToast(msg) {
 
 /* ==================== TAB SWITCHING ==================== */
 function switchTab(tabName) {
+  if (tabName !== "explore" && !ownerAccess) { showToast("Owner login required"); return; }
   state.activeTab = tabName;
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -67,6 +68,7 @@ async function performStreamSearch() {
   const loadEl = document.getElementById("streams-loading");
   const listEl = document.getElementById("streams-list");
 
+  if (document.getElementById("search-mode").value === "directory") return browseDirectory();
   if (!/^\d{5}$/.test(zip)) {
     errEl.textContent = "Please enter a valid 5-digit U.S. ZIP code (for example, 26101).";
     errEl.classList.remove("hidden");
@@ -98,7 +100,7 @@ async function performStreamSearch() {
 
     state.lastSearchPayload = data;
     renderSearchSummary(data);
-    renderStreamsList(data);
+    renderFiltered(data);
   } catch (err) {
     loadEl.classList.add("hidden");
     errEl.textContent = `Network error while querying streams: ${err.message}`;
@@ -131,46 +133,17 @@ function renderSearchSummary(data) {
   });
 }
 
+function temperatureGuidance(u) {
+ const t=u.water_temp_f;
+ if(t==null || !Number.isFinite(Number(t)) || u.water_temp_f_status!=='recent') return '<p class="temp-neutral">Current temperature unknown</p>';
+ const n=Number(t), [cls,label]=n<65?['low','Lower thermal stress concern']:n<=67?['caution','Exercise caution']:n<=68?['elevated','Elevated caution']:['high','Consider avoiding trout fishing'];
+ return `<p class="temp-${cls}">${label} — conservation guidance, not a safety guarantee.</p>`;
+}
 function renderUsgsPanel(stream) {
-  const u = stream.usgs || {};
-  if (!u.has_gauge) {
-    return `
-      <div class="info-box">
-        <div class="info-box-header">
-          <span class="info-box-title">Stream Conditions (USGS)</span>
-          <span class="condition-chip ungauged">Ungauged Reach</span>
-        </div>
-        <div class="meta-line">No USGS telemetry gauge on this small headwater/park creek — check local rainfall &amp; nearby basin flows.</div>
-      </div>
-    `;
-  }
-
-  const cfsText = u.flow_cfs !== null && u.flow_cfs !== undefined ? `${u.flow_cfs} CFS` : "N/A";
-  const htText = u.gauge_height_ft !== null && u.gauge_height_ft !== undefined ? `${u.gauge_height_ft} ft` : "N/A";
-  const obsText = u.observed_at ? `Updated ${formatTimestamp(u.observed_at)}` : "Live USGS Station";
-
-  return `
-    <div class="info-box">
-      <div class="info-box-header">
-        <span class="info-box-title">Live USGS Conditions (#${escapeHtml(u.site_id)})</span>
-        <span class="condition-chip">${escapeHtml(u.status_label || "Live Feed")}</span>
-      </div>
-      <div class="usgs-metrics">
-        <div class="metric">
-          <span class="metric-val">${escapeHtml(cfsText)}</span>
-          <span class="metric-lbl">Discharge (Flow)</span>
-        </div>
-        <div class="metric">
-          <span class="metric-val">${escapeHtml(htText)}</span>
-          <span class="metric-lbl">Gauge Height</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">${escapeHtml(obsText)}</span>
-          <a class="official-link" href="${escapeHtml(u.usgs_url)}" target="_blank" rel="noopener">USGS Hydrograph ↗</a>
-        </div>
-      </div>
-    </div>
-  `;
+ const u=stream.usgs || {};
+ if (!u.has_gauge) return `<div class="info-box">No linked USGS gauge.</div>`;
+ const metrics=[['flow_cfs','Discharge','CFS'],['gauge_height_ft','Gauge height','ft'],['water_temp_f','Water temperature','°F']];
+ return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
 }
 
 function renderStockingPanel(stream) {
@@ -179,7 +152,7 @@ function renderStockingPanel(stream) {
   const notices = !events.length && st.state_notices ? st.state_notices.slice(0, 1) : [];
   const refreshedLabel = st.last_refreshed_at
     ? `Cached ${formatTimestamp(st.last_refreshed_at)}`
-    : "Curated Schedule + Official Link";
+    : "No refresh recorded";
 
   let eventsHtml = "";
   events.forEach((ev) => {
@@ -192,7 +165,7 @@ function renderStockingPanel(stream) {
   notices.forEach((ev) => {
     eventsHtml += `
       <div class="stocking-event-item">
-        <strong>${escapeHtml(st.agency_code)} Update (${escapeHtml(ev.stocked_date)}):</strong> ${escapeHtml(ev.status_text)}
+        <strong>${escapeHtml(st.agency_code)} Statewide notice, not stream confirmation (${escapeHtml(ev.stocked_date)}):</strong> ${escapeHtml(ev.status_text)}
       </div>
     `;
   });
@@ -203,11 +176,9 @@ function renderStockingPanel(stream) {
         <span class="info-box-title">Stocking Schedule (${escapeHtml(st.agency_code)})</span>
         <span class="meta-line">${escapeHtml(refreshedLabel)}</span>
       </div>
-      <p class="stocking-text">${escapeHtml(st.default_schedule)}</p>
+      <p class="stocking-text">${escapeHtml(st.default_schedule || "No stream-specific stocking schedule available.")}</p>
       ${eventsHtml}
-      <a class="official-link" href="${escapeHtml(st.official_url)}" target="_blank" rel="noopener">
-        Official ${escapeHtml(st.agency_code)} Stocking Page &amp; Live Schedule ↗
-      </a>
+      ${safeUrl(st.official_url)?`<a class="official-link" href="${escapeHtml(safeUrl(st.official_url))}" target="_blank" rel="noopener">Official ${escapeHtml(st.agency_code)} Stocking Page &amp; Live Schedule ↗</a>`:''}
     </div>
   `;
 }
@@ -217,8 +188,8 @@ function renderStreamsList(data) {
   if (!data.streams || data.streams.length === 0) {
     listEl.innerHTML = `
       <div class="empty-card">
-        No stocked trout streams found within ${escapeHtml(data.radius_miles)} miles for the selected filter.
-        Try expanding the radius to 200 miles or selecting "All States".
+        No trout streams match the selected filters.
+        Try clearing filters or switching search mode.
       </div>
     `;
     return;
@@ -232,19 +203,19 @@ function renderStreamsList(data) {
           <div class="access-item">
             <div class="access-item-top">
               <span class="access-name">${escapeHtml(ap.name)}</span>
-              <span class="access-dist">${ap.distance_miles} mi • ~${escapeHtml(ap.drive_time_text)} drive</span>
+              <span class="access-dist">${ap.distance_miles == null ? "Distance unavailable" : `${escapeHtml(ap.distance_miles)} mi • ~${escapeHtml(ap.drive_time_text)} drive`}</span>
             </div>
-            <div class="access-coords">GPS Parking: ${escapeHtml(ap.coordinates_text)}${ap.amenities ? ` • ${escapeHtml(ap.amenities)}` : ""}</div>
-            <p class="access-notes">${escapeHtml(ap.parking_notes)}</p>
+            <div class="access-coords">GPS Parking: ${escapeHtml(ap.coordinates_text || "Unavailable")}${ap.amenities ? ` • ${escapeHtml(ap.amenities)}` : ""}</div>
+            <p class="access-notes">${escapeHtml(ap.parking_notes || "Parking information unavailable")}</p><p class="access-notes">${escapeHtml(ap.directions || "")}</p><div class="meta-line">${escapeHtml(ap.access_type || "Access status unknown")} ${sourceLink(ap)}</div>
             <div class="access-actions">
-              <a
-                href="${escapeHtml(ap.google_maps_url)}"
+              ${safeUrl(ap.google_maps_url) ? `<a
+                href="${escapeHtml(safeUrl(ap.google_maps_url))}"
                 target="_blank"
                 rel="noopener"
                 class="btn btn-maps btn-sm"
               >
                 Directions in Google Maps ↗
-              </a>
+              </a>` : `<span class="meta-line">GPS navigation unavailable</span>`}
               <button
                 type="button"
                 class="btn btn-outline btn-sm log-here-btn"
@@ -274,20 +245,20 @@ function renderStreamsList(data) {
               <div class="meta-line">${escapeHtml(stream.county)} County • ${escapeHtml(stream.region)} • ${escapeHtml(stream.species)}</div>
             </div>
             <div class="distance-pill">
-              <span class="miles">${stream.distance_miles} mi</span>
-              <span class="drive">~${escapeHtml(stream.drive_time_text)}</span>
+              <span class="miles">${stream.distance_miles == null ? "Distance unavailable" : `${escapeHtml(stream.distance_miles)} mi`}</span>
+              <span class="drive">${stream.distance_miles == null ? "" : `~${escapeHtml(stream.drive_time_text)}`}</span>
             </div>
           </div>
 
           <p class="stream-desc">${escapeHtml(stream.description)}</p>
-          <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations)}</div>
+          <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
 
           ${renderUsgsPanel(stream)}
           ${renderStockingPanel(stream)}
 
           <div>
-            <h3 class="access-section-title">Public Access Points &amp; Turn-by-Turn Navigation (${stream.access_points.length})</h3>
-            <div class="access-list">${apsHtml}</div>
+            <h3 class="access-section-title">Reported Access Points — verify permission (${(stream.access_points || []).length})</h3>
+            <div class="access-list">${apsHtml || "No access information available."}</div>
           </div>
         </article>
       `;
@@ -350,7 +321,7 @@ async function autoPopulateUsgsForStream(streamId, prefilledCfs = "", prefilledH
   if (prefilledCfs !== "" || prefilledHt !== "") {
     flowInput.value = prefilledCfs;
     htInput.value = prefilledHt;
-    badge.textContent = "Auto-filled live USGS conditions";
+    badge.textContent = "Auto-filled reported USGS conditions";
     return;
   }
 
@@ -358,7 +329,7 @@ async function autoPopulateUsgsForStream(streamId, prefilledCfs = "", prefilledH
   if (!found || !found.usgs_site_id) {
     flowInput.value = "";
     htInput.value = "";
-    badge.textContent = "Ungauged stream (enter manual estimate if desired)";
+    badge.textContent = "No linked gauge — manual entry available";
     return;
   }
 
@@ -370,7 +341,7 @@ async function autoPopulateUsgsForStream(streamId, prefilledCfs = "", prefilledH
     flowInput.value = u.flow_cfs ?? "";
     htInput.value = u.gauge_height_ft ?? "";
     if (u.flow_cfs !== null && u.flow_cfs !== undefined) {
-      badge.textContent = `Live USGS: ${u.flow_cfs} CFS / ${u.gauge_height_ft ?? "—"} ft`;
+      badge.textContent = `USGS (${u.source || "unknown"}): ${u.flow_cfs} CFS / ${u.gauge_height_ft ?? "—"} ft`;
     } else {
       badge.textContent = `USGS #${found.usgs_site_id} (${u.status_label || "No CFS"})`;
     }
@@ -380,6 +351,7 @@ async function autoPopulateUsgsForStream(streamId, prefilledCfs = "", prefilledH
 }
 
 function openLogFormForStream(streamId, apId, cfs, ht) {
+  if (!ownerAccess) return;
   switchTab("logbook");
   const logStreamSel = document.getElementById("log-stream");
   logStreamSel.value = streamId;
@@ -444,7 +416,9 @@ async function loadLogs() {
 
   container.querySelectorAll(".delete-log-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await fetch(`/api/logs/${btn.dataset.id}`, { method: "DELETE" });
+      if (!confirm("Delete this fishing trip?")) return;
+      const response = await fetch(`/api/logs/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
+      if (!response.ok) return showToast("Delete failed.");
       showToast("Trip entry deleted and backup updated.");
       loadLogs();
       performStreamSearch();
@@ -513,7 +487,7 @@ async function loadAgenciesAndSettings() {
         <div class="meta-line" style="margin-top:4px;">
           Last Checked: <strong>${escapeHtml(formatTimestamp(ag.last_attempt_at))}</strong> •
           Cached Notices: <strong>${ag.records_found || 0}</strong> •
-          <a class="official-link" href="${escapeHtml(ag.official_url)}" target="_blank" rel="noopener">Official ${escapeHtml(ag.agency_code)} Page ↗</a>
+          <a class="official-link" href="${escapeHtml(safeUrl(ag.official_url) || "#")}" target="_blank" rel="noopener">Official ${escapeHtml(ag.agency_code)} Page ↗</a>
         </div>
       </div>
     `
@@ -528,7 +502,7 @@ async function loadAgenciesAndSettings() {
     s.gsheets_webhook_url || "";
 
   document.getElementById("sync-timestamps-box").innerHTML = `
-    <div><strong>Last Synced-Folder SQLite/JSON Backup:</strong> ${escapeHtml(formatTimestamp(s.last_backup_at))}</div>
+    <div><strong>Last server SQLite/JSON backup:</strong> ${escapeHtml(formatTimestamp(s.last_backup_at))}</div>
     <div><strong>Last Google Sheets Webhook Sync:</strong> ${s.last_gsheets_sync_at ? escapeHtml(formatTimestamp(s.last_gsheets_sync_at)) : "Not configured"}</div>
   `;
 }
@@ -609,7 +583,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     btn.disabled = true;
     btn.textContent = "Refreshing 4 State Agencies...";
     try {
-      await fetch("/api/agencies/refresh", { method: "POST" });
+      const response = await fetch("/api/agencies/refresh", { method: "POST" });
+      if (!response.ok) return showToast("Stocking refresh failed.");
       showToast("Refreshed WVDNR, PFBC, MDDNR, and ODNR stocking cache!");
       await loadAgenciesAndSettings();
       await performStreamSearch();
@@ -646,6 +621,56 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  await Promise.all([loadCatalog(), loadLogs()]);
+  document.getElementById('search-mode').addEventListener('change',()=>{
+    const directory=document.getElementById('search-mode').value==='directory';
+    document.getElementById('zip-input').disabled=directory;
+    document.getElementById('radius-select').disabled=directory;
+    performStreamSearch();
+  });
+  for(const id of ['water-query','trout-filter','species-filter','method-filter','reg-filter']) document.getElementById(id).addEventListener('input',()=>{if(state.lastSearchPayload) renderFiltered(state.lastSearchPayload);});
+  await initOwner();
+  await Promise.allSettled([loadCatalog(), ...(ownerAccess ? [loadLogs()] : [])]);
   await performStreamSearch();
 });
+function safeUrl(value){try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}}
+function sourceLink(s){return (safeUrl(s.source_url)?`<a class="official-link" href="${escapeHtml(safeUrl(s.source_url))}" target="_blank" rel="noopener">Source ↗</a>`:'')+(s.last_verified?' · Verified '+escapeHtml(s.last_verified):' · Verification date unavailable');}
+function troutLabel(s){return 'Stocked: '+(s.is_stocked===1?'yes':s.is_stocked===0?'no':'unknown')+' · Wild: '+(s.is_wild===1?'yes':s.is_wild===0?'no':'unknown');}
+function renderFiltered(data){
+ const val=id=>document.getElementById(id).value.toLowerCase().trim();
+ const streams=(data.streams||[]).filter(s=>{
+ const t=val('trout-filter'),m=val('method-filter');
+ return (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
+ });
+ document.getElementById('explore-count-badge').textContent=streams.length;
+ renderStreamsList({...data,streams});
+}
+async function browseDirectory(){
+ const err=document.getElementById('streams-error'),loading=document.getElementById('streams-loading');err.classList.add('hidden');loading.classList.remove('hidden');
+ try{const r=await fetch('/api/streams/catalog');if(!r.ok)throw Error('Catalog unavailable');const d=await r.json();state.catalog=d.streams||[];
+ const streams=state.catalog.filter(s=>state.stateFilter==='ALL'||s.state===state.stateFilter).map(s=>({...s,access_points:(s.access_points||[]).map(a=>({...a,coordinates_text:a.lat!=null&&a.lon!=null?`${a.lat}, ${a.lon}`:'Unavailable',google_maps_url:a.lat!=null&&a.lon!=null?'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(`${a.lat},${a.lon}`):''})),usgs:{has_gauge:!!s.usgs_site_id,source:'not fetched in directory',usgs_url:s.usgs_site_id?'https://waterdata.usgs.gov/monitoring-location/USGS-'+encodeURIComponent(s.usgs_site_id)+'/':''},stocking:s.stocking||{agency_code:s.state,default_schedule:s.default_stocking_schedule}}));
+ state.lastSearchPayload={streams};document.getElementById('origin-summary').textContent='Statewide directory — '+streams.length+' records, including waters without GPS. Cached stocking events are shown where available. Live readings are available in radius search or via the USGS station link.';
+ document.querySelectorAll('#state-filter-pills .pill').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.stateFilter);b.textContent=(b.dataset.state==='ALL'?'All States':b.dataset.state)+' ('+state.catalog.filter(s=>b.dataset.state==='ALL'||s.state===b.dataset.state).length+')';});renderFiltered(state.lastSearchPayload);
+ }catch(e){err.textContent=e.message;err.classList.remove('hidden');}finally{loading.classList.add('hidden');}
+}
+
+let ownerAccess = false;
+const originalFetch = window.fetch.bind(window);
+window.fetch = (url, options = {}) => {
+  if (typeof url === 'string' && url.startsWith('/api/') && options.method && options.method !== 'GET') {
+    options = {...options, headers: {...options.headers, 'X-RTF-Request': '1'}};
+  }
+  return originalFetch(url, options);
+};
+async function initOwner() {
+  try { const r = await fetch('/api/auth/status'); ownerAccess = r.ok && (await r.json()).owner === true; } catch { ownerAccess = false; }
+  document.body.classList.toggle('public-view', !ownerAccess);
+  const btn = document.createElement('button'); btn.type='button'; btn.className='tab-btn'; btn.textContent=ownerAccess?'Owner Logout':'Owner Login';
+  document.querySelector('.tabs-inner').append(btn);
+  btn.onclick=async()=>{
+    try {
+      const password=ownerAccess?null:prompt('Owner password'); if(!ownerAccess && password===null)return;
+      const r=await fetch('/api/auth/'+(ownerAccess?'logout':'login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+      const d=await r.json(); if(!r.ok){showToast(d.error||'Login failed');return;} location.reload();
+    } catch {showToast('Owner access unavailable');}
+  };
+}

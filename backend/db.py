@@ -155,6 +155,28 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 
+PA_SCHEDULE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS stocking_schedules (
+    id TEXT PRIMARY KEY,
+    stream_id TEXT NOT NULL REFERENCES streams(id),
+    state TEXT NOT NULL,
+    water_name TEXT NOT NULL,
+    section_number TEXT NOT NULL,
+    scheduled_date TEXT NOT NULL,
+    date_precision TEXT NOT NULL CHECK(date_precision IN ('day','week')),
+    status TEXT NOT NULL CHECK(status='scheduled'),
+    species TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    UNIQUE(stream_id,scheduled_date,date_precision,source)
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_stream_date ON stocking_schedules(stream_id,scheduled_date);
+
+"""
+
+
 def migrate_directory(conn: sqlite3.Connection) -> None:
     """Upgrade legacy coordinate constraints without deleting related records."""
     tables = ("streams", "access_points")
@@ -191,6 +213,7 @@ def init_db(db_path: Path | None = None, load_zips: bool = True) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         migrate_directory(conn)
+        conn.executescript(PA_SCHEDULE_SCHEMA)
 
         # Ensure default settings exist
         defaults = {

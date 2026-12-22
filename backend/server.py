@@ -30,6 +30,7 @@ from .db import (
     utc_now_iso,
 )
 from .scraper import refresh_all_agencies
+from .pa_stocking import read_schedules, refresh_pa
 from .seed_data import seed_streams
 from .usgs import get_usgs_conditions
 from .zip_lookup import (
@@ -64,6 +65,7 @@ def build_streams_search_response(
         event_rows = conn.execute(
             "SELECT * FROM stocking_events ORDER BY id ASC"
         ).fetchall()
+        schedule_map = read_schedules(conn)
         log_counts_rows = conn.execute(
             "SELECT stream_id, COUNT(*) AS cnt FROM trip_logs GROUP BY stream_id"
         ).fetchall()
@@ -170,6 +172,7 @@ def build_streams_search_response(
                             "agency_message": agency.get("message", ""),
                             "default_schedule": s["default_stocking_schedule"],
                             "stream_events": s_events[:3],
+                            "scheduled_entries": schedule_map.get(s["id"], []),
                             "state_notices": st_events,
                         },
                     }
@@ -414,6 +417,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                 with get_connection(self.db_path) as conn:
                     agencies = {r["state"]: dict(r) for r in conn.execute("SELECT * FROM agency_status")}
                     events = {}
+                    schedule_map = read_schedules(conn)
                     for r in conn.execute("SELECT * FROM stocking_events WHERE stream_id IS NOT NULL ORDER BY stocked_date DESC, id DESC"):
                         bucket = events.setdefault(r["stream_id"], [])
                         if len(bucket) < 3:
@@ -424,6 +428,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                                   "official_url": agencies.get(s["state"], {}).get("official_url", ""),
                                   "last_refreshed_at": agencies.get(s["state"], {}).get("last_attempt_at", ""),
                                   "default_schedule": s["default_stocking_schedule"],
+                                  "scheduled_entries": schedule_map.get(s["id"], []),
                                   "stream_events": events.get(s["id"], [])}}
                     for s in s_rows
                 ]
@@ -806,16 +811,16 @@ def main() -> None:
     if args.refresh_stocking:
         refresh_all_agencies(DB_PATH)
     stocking_stop = threading.Event()
-    def daily_wv_refresh():
+    def daily_refresh(state):
         # Wait briefly after startup; try at most once per day while the service runs.
-        if stocking_stop.wait(30):
+        if stocking_stop.wait(30 if state=="WV" else 90):
             return
         while not stocking_stop.is_set():
             try:
                 with closing(get_connection(DB_PATH)) as conn:
-                    row = conn.execute("SELECT last_attempt_at FROM agency_status WHERE state='WV'").fetchone()
+                    row = conn.execute("SELECT last_attempt_at,message FROM agency_status WHERE state=?", (state,)).fetchone()
                 last = None
-                if row and row[0]:
+                if row and row[0] and (state!="PA" or str(row[1]).startswith("PFBC ")):
                     from datetime import datetime, timezone
                     try:
                         last = datetime.fromisoformat(str(row[0]).replace('Z','+00:00'))
@@ -825,13 +830,18 @@ def main() -> None:
                     except ValueError:
                         pass
                 if last is None or time.time()-last >= 86400:
-                    refresh_all_agencies(DB_PATH, states=('WV',))
+                    if state=='WV':
+                        refresh_all_agencies(DB_PATH, states=('WV',))
+                    else:
+                        refresh_pa(DB_PATH)
             except Exception as exc:
-                print(f"WV stocking background refresh deferred: {type(exc).__name__}", flush=True)
+                print(f"{state} stocking background refresh deferred: {type(exc).__name__}", flush=True)
             if stocking_stop.wait(3600):
                 return
     if os.environ.get('RTF_AUTO_WV_STOCKING','1') != '0':
-        threading.Thread(target=daily_wv_refresh, name='wv-stocking', daemon=True).start()
+        threading.Thread(target=daily_refresh, args=('WV',), name='wv-stocking', daemon=True).start()
+    if os.environ.get("RTF_AUTO_PA_SCHEDULE","1") != "0":
+        threading.Thread(target=daily_refresh, args=("PA",), name="pa-schedule", daemon=True).start()
     print(f"Regional Trout Finder listening on http://{args.host}:{args.port}")
     try:
         server.serve_forever()

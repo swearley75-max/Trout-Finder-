@@ -334,6 +334,9 @@ def _refresh_impl(db_path, json_cache_path, states):
         for state, meta in AGENCIES.items():
             if states is not None and state not in states:
                 continue
+            if state == "PA":
+                # PA scheduled data is maintained by the dedicated background collector.
+                continue
             res = fetch_single_agency(state, meta, catalog=catalog)
             prev = conn.execute(
                 "SELECT last_success_at, records_found FROM agency_status WHERE state = ?",

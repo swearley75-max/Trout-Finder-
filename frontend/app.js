@@ -264,13 +264,13 @@ function renderStreamsList(data) {
             ${renderAccessDetails(ap, stream)}
 
             <div class="access-actions">
-              ${hasAccessCoordinates(ap) && safeUrl(ap.google_maps_url) ? `<a
-                href="${escapeHtml(safeUrl(ap.google_maps_url))}"
+              ${hasAccessCoordinates(ap) ? `<a
+                href="${escapeHtml(accessNavigationUrl(ap))}"
                 target="_blank"
                 rel="noopener"
                 class="btn btn-maps btn-sm"
               >
-                Map access vicinity ↗
+                Navigate to access vicinity ↗
               </a>` : `<span class="meta-line">No GPS navigation — see access information above</span>`}
               <button
                 type="button"
@@ -695,6 +695,18 @@ function hasAccessCoordinates(ap) {
     Math.abs(ap.lat) <= 90 && Math.abs(ap.lon) <= 180;
 }
 
+// The search ZIP is only for filtering and estimates, never the navigation origin.
+function accessNavigationUrl(ap) {
+  if (!hasAccessCoordinates(ap)) return "";
+  const params = new URLSearchParams({
+    api: "1",
+    destination: `${ap.lat},${ap.lon}`,
+    travelmode: "driving",
+    dir_action: "navigate",
+  });
+  return "https://www.google.com/maps/dir/?" + params.toString();
+}
+
 function accessCoordinateLabel(ap) {
   if (!hasAccessCoordinates(ap)) return "GPS unavailable — written access information";
   const status = String(ap.coordinate_status || "").toLowerCase();
@@ -741,7 +753,7 @@ function renderFiltered(data){
 async function browseDirectory(){
  const err=document.getElementById('streams-error'),loading=document.getElementById('streams-loading');err.classList.add('hidden');loading.classList.remove('hidden');
  try{const r=await fetch('/api/streams/catalog');if(!r.ok)throw Error('Catalog unavailable');const d=await r.json();state.catalog=d.streams||[];
- const streams=state.catalog.filter(s=>state.stateFilter==='ALL'||s.state===state.stateFilter).map(s=>({...s,access_points:(s.access_points||[]).map(a=>({...a,coordinates_text:a.lat!=null&&a.lon!=null?`${a.lat}, ${a.lon}`:'Unavailable',google_maps_url:a.lat!=null&&a.lon!=null?'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(`${a.lat},${a.lon}`):''})),usgs:{has_gauge:!!s.usgs_site_id,source:'not fetched in directory',usgs_url:s.usgs_site_id?'https://waterdata.usgs.gov/monitoring-location/USGS-'+encodeURIComponent(s.usgs_site_id)+'/':''},stocking:s.stocking||{agency_code:s.state,default_schedule:s.default_stocking_schedule}}));
+ const streams=state.catalog.filter(s=>state.stateFilter==='ALL'||s.state===state.stateFilter).map(s=>({...s,access_points:(s.access_points||[]).map(a=>({...a,coordinates_text:a.lat!=null&&a.lon!=null?`${a.lat}, ${a.lon}`:'Unavailable',google_maps_url:accessNavigationUrl(a)})),usgs:{has_gauge:!!s.usgs_site_id,source:'not fetched in directory',usgs_url:s.usgs_site_id?'https://waterdata.usgs.gov/monitoring-location/USGS-'+encodeURIComponent(s.usgs_site_id)+'/':''},stocking:s.stocking||{agency_code:s.state,default_schedule:s.default_stocking_schedule}}));
  state.lastSearchPayload={streams};document.getElementById('origin-summary').textContent='Statewide directory — '+streams.length+' records, including waters without GPS. Cached stocking events are shown where available. Live readings are available in radius search or via the USGS station link.';
  document.querySelectorAll('#state-filter-pills .pill').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.stateFilter);b.textContent=(b.dataset.state==='ALL'?'All States':b.dataset.state)+' ('+state.catalog.filter(s=>b.dataset.state==='ALL'||s.state===b.dataset.state).length+')';});renderFiltered(state.lastSearchPayload);
  }catch(e){err.textContent=e.message;err.classList.remove('hidden');}finally{loading.classList.add('hidden');}

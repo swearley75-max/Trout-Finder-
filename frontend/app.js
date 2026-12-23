@@ -310,6 +310,7 @@ function renderStreamsList(data) {
           <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
 
           ${renderStreamLocation(stream)}
+          ${renderPublicLand(stream)}
 
           ${renderUsgsPanel(stream)}
           ${renderStockingPanel(stream)}
@@ -686,8 +687,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     performStreamSearch();
   });
   installAccessFilter();
+  installPublicLandFilter();
   // Keep the existing filters, and apply access selection on every change.
-  for (const id of ['water-query','trout-filter','species-filter','method-filter','reg-filter','access-filter']) {
+  for (const id of ['water-query','trout-filter','species-filter','method-filter','reg-filter','access-filter','public-land-filter']) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
@@ -811,11 +813,86 @@ function matchesAccessFilter(stream, mode) {
   return true;
 }
 
+// Public-land notes use the existing stream description field. No access
+// record is created for a road crossing or a public ownership percentage.
+function publicOwnership(stream) {
+  if (stream.state !== 'PA') return null;
+  const m = String(stream.description || '').match(/(?:^|\|\s*)PFBC-reported public land ownership:\s*(\d+(?:\.\d+)?)%\./);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+}
+
+function publicRoadCrossings(stream) {
+  if (!(publicOwnership(stream) > 0)) return [];
+  const desc = String(stream.description || '');
+  // Only consume the explicitly reviewed crossing list, not arbitrary coordinates.
+  const m = desc.match(/Mapped stream crossings:\s*(.*?)\.\s*(?:Both crossings|Crossings) are within the mapped state forest boundary\./);
+  if (!m) return [];
+  const points = [];
+  for (const item of m[1].split(';')) {
+    const p = item.trim().match(/^([A-Za-z0-9][A-Za-z0-9 /'&-]{0,100})\s*\((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\)$/);
+    if (!p) return [];
+    const point = { name: p[1].trim(), lat: Number(p[2]), lon: Number(p[3]) };
+    if (!streamLocationUrl(point)) return [];
+    if (!points.some(x => x.lat === point.lat && x.lon === point.lon)) points.push(point);
+  }
+  return points;
+}
+
+function renderPublicLand(stream) {
+  const pct = publicOwnership(stream);
+  if (pct === null) return '';
+  const crossings = publicRoadCrossings(stream);
+  return `<div class="info-box">
+    <div class="info-box-header"><span class="info-box-title">Public land ownership (PFBC)</span><strong>${String(pct)}%</strong></div>
+    <p class="meta-line">Percentage of this stream section within public land, not proof of legal access, parking or permission. Confirm posted boundaries.</p>
+    ${pct === 0 ? '<p class="meta-line">No public ownership reported; this does not rule out an easement or other authorized access.</p>' : ''}
+    ${crossings.length ? `<h3 class="access-section-title">Public land road crossings (${crossings.length})</h3>
+    <p class="meta-line">Mapped road–stream intersections within the state forest boundary. These are exploration references, not verified fishing access or parking. Confirm road conditions and permission before traveling.</p>
+    ${crossings.map(p => `<div class="access-item"><strong>${escapeHtml(p.name)}</strong>
+      <div class="meta-line">${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</div>
+      <div class="access-actions"><a class="btn btn-sm" style="background:#166534;color:#fff;border:1px solid #166534" href="${escapeHtml(streamLocationUrl(p))}" target="_blank" rel="noopener">Map Road Crossing ↗</a></div></div>`).join('')}` : ''}
+  </div>`;
+}
+
+function installPublicLandFilter() {
+  if (document.getElementById('public-land-filter')) return;
+  const panel = document.querySelector('.directory-filters');
+  if (!panel) return;
+  const field = document.createElement('div');
+  field.className = 'field';
+  field.innerHTML = `<label for="public-land-filter">Public land (PA Class A)</label>
+    <select id="public-land-filter">
+      <option value="all">Any / unknown</option>
+      <option value="positive">Some public land (&gt;0%)</option>
+      <option value="half">50% or more</option>
+      <option value="full">100% public land</option>
+      <option value="crossings">Mapped public-land road crossings</option>
+      <option value="zero">0% reported public ownership</option>
+      <option value="known">Ownership percentage available</option>
+    </select>`;
+  panel.appendChild(field);
+}
+
+function matchesPublicLandFilter(stream, mode) {
+  if (!mode || mode === 'all') return true;
+  const pct = publicOwnership(stream);
+  if (pct === null) return false;
+  if (mode === 'positive') return pct > 0;
+  if (mode === 'half') return pct >= 50;
+  if (mode === 'full') return pct === 100;
+  if (mode === 'zero') return pct === 0;
+  if (mode === 'known') return true;
+  if (mode === 'crossings') return publicRoadCrossings(stream).length > 0;
+  return true;
+}
+
 function renderFiltered(data){
  const val=id=>String(document.getElementById(id)?.value || '').toLowerCase().trim();
  const streams=(data.streams||[]).filter(s=>{
  const t=val('trout-filter'),m=val('method-filter');
- return matchesAccessFilter(s, val('access-filter')) && (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
+ return matchesPublicLandFilter(s, val('public-land-filter')) && matchesAccessFilter(s, val('access-filter')) && (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
  });
  document.getElementById('explore-count-badge').textContent=streams.length;
  renderStreamsList({...data,streams});

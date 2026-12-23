@@ -177,6 +177,33 @@ CREATE INDEX IF NOT EXISTS idx_schedule_stream_date ON stocking_schedules(stream
 """
 
 
+OH_SUMMARY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS stocking_summaries (
+    id TEXT PRIMARY KEY,
+    stream_id TEXT NOT NULL REFERENCES streams(id),
+    state TEXT NOT NULL,
+    water_name TEXT NOT NULL,
+    species TEXT NOT NULL,
+    year INTEGER,
+    record_type TEXT NOT NULL CHECK(record_type IN ('annual_reported','annual_target','program')),
+    fish_count INTEGER CHECK(fish_count IS NULL OR fish_count>=0),
+    notes TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    CHECK((record_type='program' AND year IS NULL AND fish_count IS NULL) OR
+          (record_type IN ('annual_reported','annual_target') AND year IS NOT NULL AND fish_count IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_stocking_summary_stream ON stocking_summaries(stream_id);
+"""
+
+def read_stocking_summaries(conn: sqlite3.Connection) -> dict:
+    summaries = {}
+    for row in conn.execute(
+        "SELECT * FROM stocking_summaries WHERE state='OH' ORDER BY year DESC, record_type, id"
+    ):
+        summaries.setdefault(row['stream_id'], []).append(dict(row))
+    return summaries
+
+
 def migrate_directory(conn: sqlite3.Connection) -> None:
     """Upgrade legacy coordinate constraints without deleting related records."""
     tables = ("streams", "access_points")
@@ -214,6 +241,7 @@ def init_db(db_path: Path | None = None, load_zips: bool = True) -> None:
         conn.executescript(SCHEMA_SQL)
         migrate_directory(conn)
         conn.executescript(PA_SCHEDULE_SCHEMA)
+        conn.executescript(OH_SUMMARY_SCHEMA)
 
         # Ensure default settings exist
         defaults = {
@@ -249,6 +277,21 @@ def init_db(db_path: Path | None = None, load_zips: bool = True) -> None:
                     meta["scrape_urls"][0],
                 ),
             )
+
+        # Ohio reference records are not daily stocking reports.
+        oh_count = conn.execute("SELECT COUNT(*) FROM stocking_summaries WHERE state='OH'").fetchone()[0]
+        conn.execute(
+            """UPDATE agency_status SET status=?, records_found=?, message=?,
+               last_attempt_at=NULL, last_success_at=NULL,
+               official_url=COALESCE((SELECT source_url FROM stocking_summaries
+                   WHERE state='OH' AND record_type='annual_reported'
+                   ORDER BY year DESC LIMIT 1), official_url)
+               WHERE state='OH' """,
+            ("reference" if oh_count else "fallback", oh_count,
+             "ODNR annual cohort reports and program notes; targets are not confirmed. "
+             "Individual stocking dates and daily updates are unavailable." if oh_count else
+             "No reviewed Ohio reference records loaded; individual stocking dates unavailable."),
+        )
 
         # Bulk-load 5-digit U.S. ZIP codes once
         if load_zips and ZIPS_CSV_PATH.exists():

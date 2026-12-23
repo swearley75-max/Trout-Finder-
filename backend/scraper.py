@@ -323,7 +323,7 @@ def refresh_all_agencies(
         return _refresh_impl(db_path, json_cache_path, states)
 
 def _refresh_impl(db_path, json_cache_path, states):
-    """Pull latest stocking statuses from WVDNR, PFBC, MDDNR, and ODNR, update SQLite & JSON cache."""
+    """Refresh WV and MD completed stocking reports; preserve PA schedules and OH references."""
     init_db(db_path)
     refreshed_at = utc_now_iso()
     summary_by_state: dict[str, Any] = {}
@@ -335,8 +335,8 @@ def _refresh_impl(db_path, json_cache_path, states):
         for state, meta in AGENCIES.items():
             if states is not None and state not in states:
                 continue
-            if state == "PA":
-                # PA scheduled data is maintained by the dedicated background collector.
+            if state in ("PA", "OH"):
+                # PA has a dedicated scheduler; OH uses reviewed annual references only.
                 continue
             if state == "MD":
                 mapping_path = Path(db_path or DB_PATH).parent / "md_stocking_locations.json"

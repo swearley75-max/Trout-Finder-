@@ -25,6 +25,7 @@ from .db import (
     get_connection,
     get_settings,
     init_db,
+    read_stocking_summaries,
     trigger_backup_and_sync,
     update_settings,
     utc_now_iso,
@@ -66,6 +67,7 @@ def build_streams_search_response(
             "SELECT * FROM stocking_events ORDER BY stocked_date DESC, id DESC"
         ).fetchall()
         schedule_map = read_schedules(conn)
+        summary_map = read_stocking_summaries(conn)
         log_counts_rows = conn.execute(
             "SELECT stream_id, COUNT(*) AS cnt FROM trip_logs GROUP BY stream_id"
         ).fetchall()
@@ -173,6 +175,7 @@ def build_streams_search_response(
                             "default_schedule": s["default_stocking_schedule"],
                             "stream_events": s_events[:3],
                             "scheduled_entries": schedule_map.get(s["id"], []),
+                            "annual_summaries": summary_map.get(s["id"], []),
                             "state_notices": st_events,
                         },
                     }
@@ -418,6 +421,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                     agencies = {r["state"]: dict(r) for r in conn.execute("SELECT * FROM agency_status")}
                     events = {}
                     schedule_map = read_schedules(conn)
+                    summary_map = read_stocking_summaries(conn)
                     for r in conn.execute("SELECT * FROM stocking_events WHERE stream_id IS NOT NULL ORDER BY stocked_date DESC, id DESC"):
                         bucket = events.setdefault(r["stream_id"], [])
                         if len(bucket) < 3:
@@ -429,6 +433,7 @@ class TroutFinderRequestHandler(BaseHTTPRequestHandler):
                                   "last_refreshed_at": agencies.get(s["state"], {}).get("last_attempt_at", ""),
                                   "default_schedule": s["default_stocking_schedule"],
                                   "scheduled_entries": schedule_map.get(s["id"], []),
+                                  "annual_summaries": summary_map.get(s["id"], []),
                                   "stream_events": events.get(s["id"], [])}}
                     for s in s_rows
                 ]

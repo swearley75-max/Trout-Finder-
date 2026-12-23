@@ -261,17 +261,17 @@ function renderStreamsList(data) {
               <span class="access-name">${escapeHtml(ap.name)}</span>
               <span class="access-dist">${ap.distance_miles == null ? "Distance unavailable" : `${escapeHtml(ap.distance_miles)} mi • ~${escapeHtml(ap.drive_time_text)} drive`}</span>
             </div>
-            <div class="access-coords">GPS Parking: ${escapeHtml(ap.coordinates_text || "Unavailable")}${ap.amenities ? ` • ${escapeHtml(ap.amenities)}` : ""}</div>
-            <p class="access-notes">${escapeHtml(ap.parking_notes || "Parking information unavailable")}</p><p class="access-notes">${escapeHtml(ap.directions || "")}</p><div class="meta-line">${escapeHtml(ap.access_type || "Access status unknown")} ${sourceLink(ap)}</div>
+            ${renderAccessDetails(ap, stream)}
+
             <div class="access-actions">
-              ${safeUrl(ap.google_maps_url) ? `<a
+              ${hasAccessCoordinates(ap) && safeUrl(ap.google_maps_url) ? `<a
                 href="${escapeHtml(safeUrl(ap.google_maps_url))}"
                 target="_blank"
                 rel="noopener"
                 class="btn btn-maps btn-sm"
               >
-                Directions in Google Maps ↗
-              </a>` : `<span class="meta-line">GPS navigation unavailable</span>`}
+                Map access vicinity ↗
+              </a>` : `<span class="meta-line">No GPS navigation — see access information above</span>`}
               <button
                 type="button"
                 class="btn btn-outline btn-sm log-here-btn"
@@ -313,7 +313,7 @@ function renderStreamsList(data) {
           ${renderStockingPanel(stream)}
 
           <div>
-            <h3 class="access-section-title">Reported Access Points — verify permission (${(stream.access_points || []).length})</h3>
+            <h3 class="access-section-title">Reported Access Points — confirm permission (${(stream.access_points || []).length})</h3>
             <div class="access-list">${apsHtml || "No access information available."}</div>
           </div>
         </article>
@@ -689,7 +689,45 @@ document.addEventListener("DOMContentLoaded", async () => {
   await performStreamSearch();
 });
 function safeUrl(value){try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}}
-function sourceLink(s){return (safeUrl(s.source_url)?`<a class="official-link" href="${escapeHtml(safeUrl(s.source_url))}" target="_blank" rel="noopener">Source ↗</a>`:'')+(s.last_verified?' · Verified '+escapeHtml(s.last_verified):' · Verification date unavailable');}
+function hasAccessCoordinates(ap) {
+  return typeof ap.lat === "number" && typeof ap.lon === "number" &&
+    Number.isFinite(ap.lat) && Number.isFinite(ap.lon) &&
+    Math.abs(ap.lat) <= 90 && Math.abs(ap.lon) <= 180;
+}
+
+function accessCoordinateLabel(ap) {
+  if (!hasAccessCoordinates(ap)) return "GPS unavailable — written access information";
+  const status = String(ap.coordinate_status || "").toLowerCase();
+  const label = status === "agency-reported" ? "Agency-reported access GPS"
+    : status === "approximate" ? "Approximate access GPS"
+    : "Access GPS — accuracy unverified";
+  return label + ": " + ap.lat.toFixed(5) + ", " + ap.lon.toFixed(5);
+}
+
+function renderAccessDetails(ap, stream) {
+  const gps = hasAccessCoordinates(ap);
+  const legacyMad = stream.id === "oh-mad-river" &&
+    ap.name === "US-36 / Pimtown Rd Public Bridge Access";
+  const parking = legacyMad
+    ? "US-36 / Pimtown Road vicinity. Designated parking and permission must be confirmed."
+    : (ap.parking_notes || "Parking information unavailable");
+  const ohioPermission = stream.state === "OH"
+    ? '<p class="meta-line">Private streambeds require written landowner permission for wading and fishing. Respect posted boundaries. <a class="official-link" href="https://ohiodnr.gov/buy-and-apply/hunting-fishing-boating/fishing-resources/stream-fishing" target="_blank" rel="noopener">Ohio DNR access guidance ↗</a></p>'
+    : "";
+  return `<div class="access-coords">${escapeHtml(accessCoordinateLabel(ap))}</div>
+    ${gps ? '<p class="meta-line">Map pin indicates the reported access vicinity, not confirmed parking or permission.</p>' : ""}
+    <p class="access-notes"><strong>Parking:</strong> ${escapeHtml(parking)}</p>
+    ${ap.directions ? `<p class="access-notes"><strong>Directions / restrictions:</strong> ${escapeHtml(ap.directions)}</p>` : ""}
+    ${ap.amenities ? `<p class="access-notes"><strong>Site information:</strong> ${escapeHtml(ap.amenities)}</p>` : ""}
+    <div class="meta-line">${escapeHtml(ap.access_type || "Access status unknown")}</div>
+    <div class="meta-line">${sourceLink(ap)}</div>
+    ${ohioPermission}`;
+}
+
+function sourceLink(s) {
+  const link = safeUrl(s.source_url) ? `<a class="official-link" href="${escapeHtml(safeUrl(s.source_url))}" target="_blank" rel="noopener">Source ↗</a>` : "Source unavailable";
+  return link + (s.last_verified ? " · Record review date: " + escapeHtml(s.last_verified) : " · Review date unavailable");
+}
 function troutLabel(s){return 'Stocked: '+(s.is_stocked===1?'yes':s.is_stocked===0?'no':'unknown')+' · Wild: '+(s.is_wild===1?'yes':s.is_wild===0?'no':'unknown');}
 function renderFiltered(data){
  const val=id=>document.getElementById(id).value.toLowerCase().trim();

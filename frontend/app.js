@@ -683,7 +683,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById('radius-select').disabled=directory;
     performStreamSearch();
   });
-  for(const id of ['water-query','trout-filter','species-filter','method-filter','reg-filter']) document.getElementById(id).addEventListener('input',()=>{if(state.lastSearchPayload) renderFiltered(state.lastSearchPayload);});
+  installAccessFilter();
+  // Keep the existing filters, and apply access selection on every change.
+  for (const id of ['water-query','trout-filter','species-filter','method-filter','reg-filter','access-filter']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      if (state.lastSearchPayload) renderFiltered(state.lastSearchPayload);
+    });
+  }
   await initOwner();
   await Promise.allSettled([loadCatalog(), ...(ownerAccess ? [loadLogs()] : [])]);
   await performStreamSearch();
@@ -741,11 +749,43 @@ function sourceLink(s) {
   return link + (s.last_verified ? " · Record review date: " + escapeHtml(s.last_verified) : " · Review date unavailable");
 }
 function troutLabel(s){return 'Stocked: '+(s.is_stocked===1?'yes':s.is_stocked===0?'no':'unknown')+' · Wild: '+(s.is_wild===1?'yes':s.is_wild===0?'no':'unknown');}
+// Added at startup so the existing index.html and styles.css remain compatible.
+function installAccessFilter() {
+  if (document.getElementById('access-filter')) return;
+  const panel = document.querySelector('.directory-filters');
+  if (!panel) return;
+  const field = document.createElement('div');
+  field.className = 'field';
+  field.innerHTML = `<label for="access-filter">Fishing access</label>
+    <select id="access-filter">
+      <option value="all">All streams</option>
+      <option value="documented">Documented access only</option>
+      <option value="mapped">Mapped access (any GPS)</option>
+      <option value="agency">Agency-reported GPS</option>
+      <option value="written">Written access only (no map)</option>
+    </select>`;
+  panel.appendChild(field);
+}
+
+function matchesAccessFilter(stream, mode) {
+  const points = Array.isArray(stream.access_points)
+    ? stream.access_points.filter(ap => ap && typeof ap === 'object')
+    : [];
+  if (mode === 'documented') return points.length > 0;
+  if (mode === 'mapped') return points.some(hasAccessCoordinates);
+  if (mode === 'agency') return points.some(ap => hasAccessCoordinates(ap) &&
+    String(ap.coordinate_status || '').trim().toLowerCase() === 'agency-reported');
+  if (mode === 'written') return !points.some(hasAccessCoordinates) &&
+    points.some(ap => Boolean(String(ap.directions || '').trim() ||
+      String(ap.parking_notes || '').trim()));
+  return true;
+}
+
 function renderFiltered(data){
- const val=id=>document.getElementById(id).value.toLowerCase().trim();
+ const val=id=>String(document.getElementById(id)?.value || '').toLowerCase().trim();
  const streams=(data.streams||[]).filter(s=>{
  const t=val('trout-filter'),m=val('method-filter');
- return (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
+ return matchesAccessFilter(s, val('access-filter')) && (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
  });
  document.getElementById('explore-count-badge').textContent=streams.length;
  renderStreamsList({...data,streams});

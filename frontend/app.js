@@ -840,6 +840,33 @@ function publicRoadCrossings(stream) {
   return points;
 }
 
+// Mapped trail intersections are walking references, never driving destinations.
+function publicTrailCrossings(stream) {
+  if (!(publicOwnership(stream) > 0)) return [];
+  const m = String(stream.description || '').match(/(?:^|\|\s*)Mapped hiking trail crossings:\s*(.*?)\.\s*Trail crossings are within mapped public land\./);
+  if (!m) return [];
+  const points = [];
+  for (const item of m[1].split(';')) {
+    const p = item.trim().match(/^([A-Za-z0-9][A-Za-z0-9 /'&-]{0,100})\s*\((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\)$/);
+    if (!p) return [];
+    const point = {name: p[1].trim(), lat: Number(p[2]), lon: Number(p[3])};
+    if (!streamLocationUrl(point)) return [];
+    if (!points.some(x => x.lat === point.lat && x.lon === point.lon && x.name === point.name)) points.push(point);
+  }
+  return points;
+}
+
+function renderTrailCrossings(stream) {
+  const points = publicTrailCrossings(stream);
+  if (!points.length) return '';
+  return `<h3 class="access-section-title">Public land hiking trail crossings (${points.length})</h3>
+    <p class="meta-line">Mapped trail–stream intersections for walking and trip planning. Not driving destinations, verified bridges, trailheads, parking or fishing access. Confirm open trails, safe crossings and legal access before travel.</p>
+    ${points.map(p => `<div class="access-item"><strong>${escapeHtml(p.name)}</strong>
+      <div class="meta-line">${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</div>
+      <div class="access-actions"><a class="btn btn-sm" style="background:#9a3412;color:#fff;border:1px solid #9a3412" href="${escapeHtml(streamLocationUrl(p))}" target="_blank" rel="noopener">Map Trail Crossing ↗</a></div></div>`).join('')}
+    <p class="meta-line"><a class="official-link" href="https://www.gis.dcnr.pa.gov/agsprod/rest/services/BOF/State_Forests/MapServer/2" target="_blank" rel="noopener">DCNR hiking trail data ↗</a></p>`;
+}
+
 function renderPublicLand(stream) {
   const pct = publicOwnership(stream);
   if (pct === null) return '';
@@ -853,6 +880,7 @@ function renderPublicLand(stream) {
     ${crossings.map(p => `<div class="access-item"><strong>${escapeHtml(p.name)}</strong>
       <div class="meta-line">${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</div>
       <div class="access-actions"><a class="btn btn-sm" style="background:#166534;color:#fff;border:1px solid #166534" href="${escapeHtml(streamLocationUrl(p))}" target="_blank" rel="noopener">Map Road Crossing ↗</a></div></div>`).join('')}` : ''}
+    ${renderTrailCrossings(stream)}
   </div>`;
 }
 
@@ -869,6 +897,7 @@ function installPublicLandFilter() {
       <option value="half">50% or more</option>
       <option value="full">100% public land</option>
       <option value="crossings">Mapped public-land road crossings</option>
+      <option value="trails">Mapped public-land trail crossings</option>
       <option value="zero">0% reported public ownership</option>
       <option value="known">Ownership percentage available</option>
     </select>`;
@@ -885,6 +914,7 @@ function matchesPublicLandFilter(stream, mode) {
   if (mode === 'zero') return pct === 0;
   if (mode === 'known') return true;
   if (mode === 'crossings') return publicRoadCrossings(stream).length > 0;
+  if (mode === 'trails') return publicTrailCrossings(stream).length > 0;
   return true;
 }
 

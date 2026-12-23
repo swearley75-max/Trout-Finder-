@@ -177,7 +177,31 @@ function renderPaSchedule(stream) {
     ${rows}<a class="official-link" href="https://fbweb.pa.gov/TroutStocking/" target="_blank" rel="noopener">Official PFBC schedule ↗</a></details>`;
 }
 
+function renderOhioSummary(stream) {
+  const records = (stream.stocking || {}).annual_summaries || [];
+  const sorted = [...records].sort((a,b)=>(b.year||0)-(a.year||0));
+  const rows = sorted.map(r => {
+    const title = r.record_type === 'annual_target'
+      ? escapeHtml(r.year) + ' annual target — completion unverified'
+      : r.record_type === 'annual_reported'
+        ? escapeHtml(r.year) + ' reported annual total'
+        : 'Stocking program information';
+    const amount = r.fish_count == null ? '' : ' — ' + escapeHtml(Number(r.fish_count).toLocaleString('en-US')) + ' fish';
+    return `<div class="stocking-event-item"><strong>${title}${amount}</strong>
+      <div>${escapeHtml(r.species)}</div>
+      <div class="meta-line">${escapeHtml(r.notes)}</div>
+      ${safeUrl(r.source_url)?`<a class="official-link" href="${escapeHtml(safeUrl(r.source_url))}" target="_blank" rel="noopener">Official ODNR source ↗</a>`:''}
+      </div>`;
+  }).join('');
+  return `<div class="info-box">
+    <div class="info-box-header"><span class="info-box-title">Ohio stocking reference (ODNR)</span><span class="meta-line">Annual / program records</span></div>
+    <p class="meta-line">Individual release dates are not verified. Annual totals and targets do not establish when fish were stocked. No daily Ohio refresh is available.</p>
+    ${rows || '<p class="stocking-text">No reviewed ODNR stocking summary for this stream.</p>'}
+    </div>`;
+}
+
 function renderStockingPanel(stream) {
+  if (stream.state === 'OH') return renderOhioSummary(stream);
   const st = stream.stocking || {};
   const events = st.stream_events && st.stream_events.length > 0 ? st.stream_events : [];
   const notices = !events.length && st.state_notices ? st.state_notices.slice(0, 1) : [];
@@ -517,8 +541,8 @@ async function loadAgenciesAndSettings() {
         </div>
         <div class="meta-line">${escapeHtml(ag.message)}</div>
         <div class="meta-line" style="margin-top:4px;">
-          Last Checked: <strong>${escapeHtml(formatTimestamp(ag.last_attempt_at))}</strong> •
-          ${ag.state==="PA"?"Cached schedule entries":"Cached notices"}: <strong>${ag.records_found || 0}</strong> •
+          ${ag.state==="OH"?"Static reference •":`Last Checked: <strong>${escapeHtml(formatTimestamp(ag.last_attempt_at))}</strong> •`}
+          ${ag.state==="PA"?"Cached schedule entries":ag.state==="OH"?"Cached annual / program records":"Cached notices"}: <strong>${ag.records_found || 0}</strong> •
           <a class="official-link" href="${escapeHtml(safeUrl(ag.official_url) || "#")}" target="_blank" rel="noopener">Official ${escapeHtml(ag.agency_code)} Page ↗</a>
         </div>
       </div>
@@ -613,11 +637,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("refresh-agencies-btn").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    btn.textContent = "Checking WV, MD and OH...";
+    btn.textContent = "Checking WV and MD...";
     try {
       const response = await fetch("/api/agencies/refresh", { method: "POST" });
       if (!response.ok) return showToast("Stocking refresh failed.");
-      showToast("WV, MD and OH checked. PA schedules update separately each day.");
+      showToast("WV and MD checked. PA schedules update separately; OH uses annual reference records.");
       await loadAgenciesAndSettings();
       await performStreamSearch();
     } finally {

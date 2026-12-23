@@ -309,6 +309,8 @@ function renderStreamsList(data) {
           <p class="stream-desc">${escapeHtml(stream.description)}</p>
           <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
 
+          ${renderStreamLocation(stream)}
+
           ${renderUsgsPanel(stream)}
           ${renderStockingPanel(stream)}
 
@@ -701,6 +703,34 @@ function hasAccessCoordinates(ap) {
   return typeof ap.lat === "number" && typeof ap.lon === "number" &&
     Number.isFinite(ap.lat) && Number.isFinite(ap.lon) &&
     Math.abs(ap.lat) <= 90 && Math.abs(ap.lon) <= 180;
+}
+
+// A representative stream coordinate is not an access coordinate.
+// Open a map pin for discovery, never a turn-by-turn driving route.
+function streamLocationUrl(stream) {
+  if (!hasAccessCoordinates(stream)) return "";
+  // Regional directory covers PA, WV, MD and OH. Ignore out-of-region pins.
+  if (stream.lat < 37 || stream.lat > 43 ||
+      stream.lon < -85 || stream.lon > -74) return "";
+  const params = new URLSearchParams({
+    api: "1",
+    query: `${stream.lat},${stream.lon}`
+  });
+  return "https://www.google.com/maps/search/?" + params.toString();
+}
+
+function renderStreamLocation(stream) {
+  const url = streamLocationUrl(stream);
+  if (!url) return "";
+  return `<div class="access-item">
+    <strong>Stream location — approximate</strong>
+    <div class="meta-line">${stream.lat.toFixed(5)}, ${stream.lon.toFixed(5)}</div>
+    <p class="meta-line">Reference pin for finding the stream or section. Not a parking location or verified public access. Confirm permission before entering.</p>
+    <div class="access-actions">
+      <a href="${escapeHtml(url)}" target="_blank" rel="noopener"
+        class="btn btn-outline btn-sm">View Stream Location ↗</a>
+    </div>
+  </div>`;
 }
 
 // The search ZIP is only for filtering and estimates, never the navigation origin.

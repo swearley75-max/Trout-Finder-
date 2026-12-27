@@ -827,7 +827,7 @@ function publicRoadCrossings(stream) {
   if (!(publicOwnership(stream) > 0)) return [];
   const desc = String(stream.description || '');
   // Only consume the explicitly reviewed crossing list, not arbitrary coordinates.
-  const m = desc.match(/Mapped stream crossings:\s*(.*?)\.\s*(?:Both crossings|Crossings) are within the mapped state forest boundary\./);
+ const m = desc.match(/Mapped stream crossings:\s*(.*?)\.\s*(?:(?:Both crossings|Crossings) are within the mapped state forest boundary|Crossings are within mapped public land)\./); 
   if (!m) return [];
   const points = [];
   for (const item of m[1].split(';')) {

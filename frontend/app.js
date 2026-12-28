@@ -264,14 +264,14 @@ function renderStreamsList(data) {
             ${renderAccessDetails(ap, stream)}
 
             <div class="access-actions">
-              ${hasAccessCoordinates(ap) ? `<a
-                href="${escapeHtml(accessNavigationUrl(ap))}"
+              ${accessNavigationUrl(ap, stream) ? `<a
+                href="${escapeHtml(accessNavigationUrl(ap, stream))}"
                 target="_blank"
                 rel="noopener"
                 class="btn btn-maps btn-sm"
               >
                 Navigate to access vicinity ↗
-              </a>` : `<span class="meta-line">No GPS navigation — see access information above</span>`}
+              </a>` : `<span class="meta-line">${isClosedFishingSection(stream) ? "Fishing closed — navigation disabled" : "No reliable GPS navigation — see access information above"}</span>`}
               <button
                 type="button"
                 class="btn btn-outline btn-sm log-here-btn"
@@ -307,7 +307,10 @@ function renderStreamsList(data) {
           </div>
 
           <p class="stream-desc">${escapeHtml(stream.description)}</p>
-          <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
+          ${isClosedFishingSection(stream)
+      ? '<p class="access-notes"><strong>WARNING: CLOSED TO FISHING — Check official restrictions.</strong></p>'
+      : ""}
+    <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
 
           ${renderStreamLocation(stream)}
           ${renderPublicLand(stream)}
@@ -736,8 +739,25 @@ function renderStreamLocation(stream) {
 }
 
 // The search ZIP is only for filtering and estimates, never the navigation origin.
-function accessNavigationUrl(ap) {
-  if (!hasAccessCoordinates(ap)) return "";
+function isClosedFishingSection(stream) {
+  if (!stream) return false;
+  return [stream.regulations, stream.regulation_type]
+    .some(value => /^closed to fishing/i.test(
+      String(value || "").trim()
+    ));
+}
+
+function hasNavigableAccess(ap) {
+  if (!hasAccessCoordinates(ap)) return false;
+  const status = String(
+    ap.coordinate_status || ""
+  ).trim().toLowerCase();
+  return ["agency-reported", "approximate"].includes(status);
+}
+
+function accessNavigationUrl(ap, stream) {
+  if (isClosedFishingSection(stream)) return "";
+  if (!hasNavigableAccess(ap)) return "";
   const params = new URLSearchParams({
     api: "1",
     destination: `${ap.lat},${ap.lon}`,
@@ -749,7 +769,7 @@ function accessNavigationUrl(ap) {
 
 function accessCoordinateLabel(ap) {
   if (!hasAccessCoordinates(ap)) return "GPS unavailable — written access information";
-  const status = String(ap.coordinate_status || "").toLowerCase();
+  const status = String(ap.coordinate_status || "").trim().toLowerCase();
   const label = status === "agency-reported" ? "Agency-reported access GPS"
     : status === "approximate" ? "Approximate access GPS"
     : "Access GPS — accuracy unverified";
@@ -930,7 +950,7 @@ function renderFiltered(data){
 async function browseDirectory(){
  const err=document.getElementById('streams-error'),loading=document.getElementById('streams-loading');err.classList.add('hidden');loading.classList.remove('hidden');
  try{const r=await fetch('/api/streams/catalog');if(!r.ok)throw Error('Catalog unavailable');const d=await r.json();state.catalog=d.streams||[];
- const streams=state.catalog.filter(s=>state.stateFilter==='ALL'||s.state===state.stateFilter).map(s=>({...s,access_points:(s.access_points||[]).map(a=>({...a,coordinates_text:a.lat!=null&&a.lon!=null?`${a.lat}, ${a.lon}`:'Unavailable',google_maps_url:accessNavigationUrl(a)})),usgs:{has_gauge:!!s.usgs_site_id,source:'not fetched in directory',usgs_url:s.usgs_site_id?'https://waterdata.usgs.gov/monitoring-location/USGS-'+encodeURIComponent(s.usgs_site_id)+'/':''},stocking:s.stocking||{agency_code:s.state,default_schedule:s.default_stocking_schedule}}));
+ const streams=state.catalog.filter(s=>state.stateFilter==='ALL'||s.state===state.stateFilter).map(s=>({...s,access_points:(s.access_points||[]).map(a=>({...a,coordinates_text:a.lat!=null&&a.lon!=null?`${a.lat}, ${a.lon}`:'Unavailable',google_maps_url:accessNavigationUrl(a,s)})),usgs:{has_gauge:!!s.usgs_site_id,source:'not fetched in directory',usgs_url:s.usgs_site_id?'https://waterdata.usgs.gov/monitoring-location/USGS-'+encodeURIComponent(s.usgs_site_id)+'/':''},stocking:s.stocking||{agency_code:s.state,default_schedule:s.default_stocking_schedule}}));
  state.lastSearchPayload={streams};document.getElementById('origin-summary').textContent='Statewide directory — '+streams.length+' records, including waters without GPS. Cached stocking events are shown where available. Live readings are available in radius search or via the USGS station link.';
  document.querySelectorAll('#state-filter-pills .pill').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.stateFilter);b.textContent=(b.dataset.state==='ALL'?'All States':b.dataset.state)+' ('+state.catalog.filter(s=>b.dataset.state==='ALL'||s.state===b.dataset.state).length+')';});renderFiltered(state.lastSearchPayload);
  }catch(e){err.textContent=e.message;err.classList.remove('hidden');}finally{loading.classList.add('hidden');}

@@ -165,11 +165,44 @@ function renderFlowTrend(u) {
   </p>`;
 }
 
+function renderSeasonalFlow(u) {
+  const s = u.seasonal_flow;
+  const names = {
+    below_typical: "Below typical seasonal flow",
+    within_typical: "Within typical seasonal range",
+    above_typical: "Above typical seasonal flow"
+  };
+
+  if (!s || !names[s.category] ||
+      ![s.daily_mean_cfs, s.p25_cfs, s.median_cfs,
+        s.p75_cfs, s.sample_count].every(Number.isFinite)) {
+    return '<p class="meta-line">Seasonal comparison unavailable</p>';
+  }
+
+  const fmt = n => escapeHtml(
+    n.toLocaleString("en-US", {maximumFractionDigits: 2})
+  );
+
+  return `<div class="stocking-event-item">
+    <strong>${escapeHtml(names[s.category])}</strong>
+    <p class="meta-line">Daily mean (${escapeHtml(s.date)}):
+      ${fmt(s.daily_mean_cfs)} CFS —
+      ${escapeHtml(s.approval_status)}</p>
+    <p class="meta-line">Historical median:
+      ${fmt(s.median_cfs)} CFS</p>
+    <p class="meta-line">Typical range:
+      ${fmt(s.p25_cfs)}–${fmt(s.p75_cfs)} CFS</p>
+    <p class="meta-line">Based on ${fmt(s.sample_count)}
+      historical daily observations for this calendar day.
+      Range represents the 25th–75th percentiles.</p>
+  </div>`;
+}
+
 function renderUsgsPanel(stream) {
  const u=stream.usgs || {};
  if (!u.has_gauge) return `<div class="info-box">No linked USGS gauge.</div>`;
  const metrics=[['flow_cfs','Discharge','CFS'],['gauge_height_ft','Gauge height','ft'],['water_temp_f','Water temperature','°F']];
- return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}${renderFlowTrend(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
+ return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}${renderFlowTrend(u)}${renderSeasonalFlow(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
 }
 
 function renderPaSchedule(stream) {

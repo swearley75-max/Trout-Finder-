@@ -298,6 +298,7 @@ function renderStreamsList(data) {
                 ${stream.trip_log_count > 0 ? `<span class="type-tag">${stream.trip_log_count} Logged Trip${stream.trip_log_count > 1 ? "s" : ""}</span>` : ""}
               </div>
               <h2>${escapeHtml(stream.name)}</h2>
+${stream.section_name ? `<div class="meta-line"><strong>Section:</strong> ${escapeHtml(stream.section_name)}</div>` : ""}
               <div class="meta-line">${escapeHtml(stream.county)} County • ${escapeHtml(stream.region)} • ${escapeHtml(stream.species)}</div>
             </div>
             <div class="distance-pill">
@@ -310,7 +311,8 @@ function renderStreamsList(data) {
           ${isClosedFishingSection(stream)
       ? '<p class="access-notes"><strong>WARNING: CLOSED TO FISHING — Check official restrictions.</strong></p>'
       : ""}
-    <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(stream.regulations || "Unknown")} ${escapeHtml(stream.regulation_type || "")}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
+    <div class="meta-line"><strong>Regulations:</strong> ${escapeHtml(displayRegulations(stream))}</div><div class="meta-line">${troutLabel(stream)} ${sourceLink(stream)}</div>
+${renderMethodNote(stream)}
 
           ${renderStreamLocation(stream)}
           ${renderPublicLand(stream)}
@@ -938,14 +940,131 @@ function matchesPublicLandFilter(stream, mode) {
   return true;
 }
 
-function renderFiltered(data){
- const val=id=>String(document.getElementById(id)?.value || '').toLowerCase().trim();
- const streams=(data.streams||[]).filter(s=>{
- const t=val('trout-filter'),m=val('method-filter');
- return matchesPublicLandFilter(s, val('public-land-filter')) && matchesAccessFilter(s, val('access-filter')) && (!val('water-query')||[s.name,s.county,s.section_name].join(' ').toLowerCase().includes(val('water-query'))) && (!val('species-filter')||String(s.species||'').toLowerCase().includes(val('species-filter'))) && (!val('reg-filter')||[s.regulations,s.regulation_type].join(' ').toLowerCase().includes(val('reg-filter'))) && (t==='all'||t==='stocked'&&s.is_stocked===1||t==='wild'&&s.is_wild===1||t==='both'&&s.is_stocked===1&&s.is_wild===1) && (!m||m==='fly'&&s.fly_fishing_only===1||m==='spin'&&s.artificial_lures_allowed===1&&s.fly_fishing_only===0);
- });
- document.getElementById('explore-count-badge').textContent=streams.length;
- renderStreamsList({...data,streams});
+
+function displayRegulations(s) {
+  const rule = String(s.regulations || "").trim();
+  const type = String(s.regulation_type || "").trim();
+  const normalize = x => x.toLowerCase().replace(/\s+/g, " ");
+  if (!rule) return type || "Unknown";
+  return !type || normalize(rule).includes(normalize(type))
+    ? rule : rule + " — " + type;
+}
+
+function fishingMethodStatus(s) {
+  if (typeof isClosedFishingSection === "function" && isClosedFishingSection(s))
+    return "closed";
+  if (s.fly_fishing_only === 1) return "fly";
+  if (s.artificial_lures_allowed === 0) return "not_spin";
+  if (s.fly_fishing_only === 0 && s.artificial_lures_allowed === 1)
+    return "confirmed";
+  return "unknown";
+}
+
+function matchesFishingMethod(s, mode) {
+  const status = fishingMethodStatus(s);
+  if (mode === "fly") return s.fly_fishing_only === 1;
+  if (mode === "spin") return status === "confirmed";
+  if (mode === "spin_review")
+    return status === "confirmed" || status === "unknown";
+  return true;
+}
+
+function renderMethodNote(s) {
+  const notes = {
+    confirmed: "Artificial lures documented; check current restrictions.",
+    unknown: "Not classified — verify current tackle regulations before fishing.",
+    fly: "Fly-fishing only.",
+    not_spin: "Artificial lures marked not allowed; verify current rules.",
+    closed: "Fishing closed — check official restrictions."
+  };
+  return `<div class="meta-line"><strong>Fishing method:</strong> ${notes[fishingMethodStatus(s)]}</div>`;
+}
+
+const SEARCH_PAGE_SIZE = 25;
+
+function renderFiltered(data, requestedPage = 1, moveToTop = false) {
+  const val = id => String(document.getElementById(id)?.value || "").toLowerCase().trim();
+
+  const t = val("trout-filter"), m = val("method-filter");
+  const land = val("public-land-filter"), access = val("access-filter");
+  const water = val("water-query"), species = val("species-filter"), reg = val("reg-filter");
+
+  const all = data.streams || [];
+
+  const streams = all.filter(s =>
+    matchesPublicLandFilter(s, land) &&
+    matchesAccessFilter(s, access) &&
+    (!water || [s.name, s.county, s.section_name].join(" ").toLowerCase().includes(water)) &&
+    (!species || String(s.species || "").toLowerCase().includes(species)) &&
+    (!reg || [s.regulations, s.regulation_type].join(" ").toLowerCase().includes(reg)) &&
+    (t === "all" || t === "stocked" && s.is_stocked === 1 ||
+      t === "wild" && s.is_wild === 1 ||
+      t === "both" && s.is_stocked === 1 && s.is_wild === 1) &&
+    matchesFishingMethod(s, m)
+  );
+
+  const total = streams.length;
+  const pages = Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE));
+  const page = Math.max(1, Math.min(pages, requestedPage));
+  const offset = (page - 1) * SEARCH_PAGE_SIZE;
+  const shown = streams.slice(offset, offset + SEARCH_PAGE_SIZE);
+
+  document.getElementById("explore-count-badge").textContent = total;
+
+  const summary = document.getElementById("origin-summary");
+  const context = data.origin
+    ? `within ${data.radius_miles} mi of ${data.origin.city}, ${data.origin.state} ${data.origin.zip}`
+    : "in the statewide directory";
+
+  summary.textContent = total
+    ? `Showing ${offset + 1}–${offset + shown.length} of ${total.toLocaleString()} matching stream records ${context} (${all.length.toLocaleString()} before filters).`
+    : `No matching stream records ${context} (${all.length.toLocaleString()} before filters).`;
+
+  if (!data.origin)
+    summary.textContent += " Live readings are available in radius search or via the USGS station link.";
+
+  if (m === "spin_review")
+    summary.textContent += " Includes unclassified waters; verify rules before fishing.";
+
+  renderStreamsList({...data, streams: shown});
+
+  const list = document.getElementById("streams-list");
+
+  for (const position of ["top", "bottom"]) {
+    const id = "search-pager-" + position;
+    let bar = document.getElementById(id);
+
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = id;
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", position + " search result navigation");
+      bar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin:12px 0";
+
+      if (position === "top") list.before(bar);
+      else list.after(bar);
+    }
+
+    bar.style.display = pages > 1 ? "flex" : "none";
+
+    bar.innerHTML = `
+      <button type="button" class="btn btn-outline btn-sm" data-page="prev" ${page === 1 ? "disabled" : ""}>Previous</button>
+      <span class="meta-line">Page ${page} of ${pages}</span>
+      <button type="button" class="btn btn-outline btn-sm" data-page="next" ${page === pages ? "disabled" : ""}>Next</button>
+    `;
+
+    bar.querySelector('[data-page="prev"]').onclick =
+      () => renderFiltered(data, page - 1, true);
+
+    bar.querySelector('[data-page="next"]').onclick =
+      () => renderFiltered(data, page + 1, true);
+  }
+
+  if (moveToTop) {
+    summary.tabIndex = -1;
+    summary.focus({preventScroll:true});
+    summary.scrollIntoView({block:"start"});
+  }
 }
 async function browseDirectory(){
  const err=document.getElementById('streams-error'),loading=document.getElementById('streams-loading');err.classList.add('hidden');loading.classList.remove('hidden');

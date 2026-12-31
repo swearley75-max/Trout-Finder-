@@ -1,127 +1,4 @@
-/* Regional Trout Finder — Mobile-First Frontend Application */
-
-const state = {
-  activeTab: "explore",
-  zip: "26101",
-  radius: 200,
-  stateFilter: "ALL",
-  lastSearchPayload: null,
-  catalog: [],
-  logs: [],
-};
-
-function escapeHtml(val) {
-  return String(val ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function formatTimestamp(iso) {
-  if (!iso) return "Not yet refreshed";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-function showToast(msg) {
-  const el = document.getElementById("toast-banner");
-  el.textContent = msg;
-  el.classList.remove("hidden");
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => el.classList.add("hidden"), 4500);
-}
-
-/* ==================== TAB SWITCHING ==================== */
-function switchTab(tabName) {
-  if (tabName !== "explore" && !ownerAccess) { showToast("Owner login required"); return; }
-  state.activeTab = tabName;
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tabName);
-  });
-  document.querySelectorAll(".tab-panel").forEach((panel) => {
-    panel.classList.toggle("hidden", panel.id !== `tab-${tabName}`);
-    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
-  });
-  if (tabName === "logbook") {
-    loadLogs();
-  } else if (tabName === "status") {
-    loadAgenciesAndSettings();
-  }
-}
-
-/* ==================== STREAM SEARCH & RENDER ==================== */
-async function performStreamSearch() {
-  const zipInput = document.getElementById("zip-input");
-  const radiusSelect = document.getElementById("radius-select");
-  const zip = zipInput.value.trim();
-  const radius = Number(radiusSelect.value) || 200;
-
-  const errEl = document.getElementById("streams-error");
-  const loadEl = document.getElementById("streams-loading");
-  const listEl = document.getElementById("streams-list");
-
-  if (document.getElementById("search-mode").value === "directory") return browseDirectory();
-  if (!/^\d{5}$/.test(zip)) {
-    errEl.textContent = "Please enter a valid 5-digit U.S. ZIP code (for example, 26101).";
-    errEl.classList.remove("hidden");
-    return;
-  }
-
-  state.zip = zip;
-  state.radius = radius;
-  errEl.classList.add("hidden");
-  loadEl.classList.remove("hidden");
-
-  try {
-    const params = new URLSearchParams({
-      zip: state.zip,
-      radius: String(state.radius),
-      state: state.stateFilter,
-      live_usgs: "1",
-    });
-    const resp = await fetch(`/api/streams?${params.toString()}`);
-    const data = await resp.json();
-    loadEl.classList.add("hidden");
-
-    if (!resp.ok) {
-      errEl.textContent = data.error || "Unable to search streams for that ZIP code.";
-      errEl.classList.remove("hidden");
-      listEl.innerHTML = "";
-      return;
-    }
-
-    state.lastSearchPayload = data;
-    renderSearchSummary(data);
-    renderFiltered(data);
-  } catch (err) {
-    loadEl.classList.add("hidden");
-    errEl.textContent = `Network error while querying streams: ${err.message}`;
-    errEl.classList.remove("hidden");
-  }
-}
-
-function renderSearchSummary(data) {
-  const origin = data.origin;
-  const sc = data.state_counts || {};
-  document.getElementById("explore-count-badge").textContent = String(data.returned_count);
-
-  const summaryEl = document.getElementById("origin-summary");
-  summaryEl.innerHTML = `
-    Showing <strong>${data.returned_count}</strong> trout stream${data.returned_count === 1 ? "" : "s"}
-    within <strong>${data.radius_miles} mi</strong> of
-    <strong>${escapeHtml(origin.city)}, ${escapeHtml(origin.state)} ${escapeHtml(origin.zip)}</strong>
-    — sorted by distance across state lines.
-  `;
-
-  const pills = document.querySelectorAll("#state-filter-pills .pill");
+const pills = document.querySelectorAll("#state-filter-pills .pill");
   pills.forEach((btn) => {
     const st = btn.dataset.state;
     btn.classList.toggle("active", st === state.stateFilter);
@@ -139,11 +16,37 @@ function temperatureGuidance(u) {
  const n=Number(t), [cls,label]=n<65?['low','Lower thermal stress concern']:n<=67?['caution','Exercise caution']:n<=68?['elevated','Elevated caution']:['high','Consider avoiding trout fishing'];
  return `<p class="temp-${cls}">${label} — conservation guidance, not a safety guarantee.</p>`;
 }
+
+function renderFlowTrend(u) {
+  const t = u.flow_trend;
+  const names = {
+    rising:"Rising",
+    falling:"Falling",
+    steady:"Relatively steady"
+  };
+
+  if (u.flow_cfs_status !== "recent" ||
+      !t || !names[t.direction] ||
+      !Number.isFinite(t.change_pct) ||
+      !Number.isFinite(t.hours)) {
+    return '<p class="meta-line">Recent flow trend unavailable</p>';
+  }
+
+  const sign = t.change_pct > 0 ? "+" : "";
+
+  return `<p class="meta-line">
+    <strong>Recent flow trend:</strong>
+    ${escapeHtml(names[t.direction])}
+    (${sign}${escapeHtml(t.change_pct)}% over
+    ${escapeHtml(t.hours)} hours)
+  </p>`;
+}
+
 function renderUsgsPanel(stream) {
  const u=stream.usgs || {};
  if (!u.has_gauge) return `<div class="info-box">No linked USGS gauge.</div>`;
  const metrics=[['flow_cfs','Discharge','CFS'],['gauge_height_ft','Gauge height','ft'],['water_temp_f','Water temperature','°F']];
- return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
+ return `<div class="info-box"><div class="info-box-header"><span class="info-box-title">USGS conditions</span><span class="condition-chip">${escapeHtml(u.source || 'unknown')}</span></div><div class="usgs-metrics">${metrics.map(([key,label,unit])=>`<div class="metric"><span class="metric-val">${u[key]==null?'Unavailable':escapeHtml(u[key])+' '+unit}</span><span class="metric-lbl">${label}</span><span class="metric-lbl">${escapeHtml(u[key+'_status'] || 'timestamp unknown')} ${u[key+'_observed_at']?escapeHtml(formatTimestamp(u[key+'_observed_at'])):''}</span></div>`).join('')}</div>${temperatureGuidance(u)}${renderFlowTrend(u)}<p class="meta-line">Gauge readings do not establish safe wading conditions.</p>${safeUrl(u.usgs_url)?`<a class="official-link" href="${escapeHtml(safeUrl(u.usgs_url))}" target="_blank" rel="noopener">USGS station ↗</a>`:''}</div>`;
 }
 
 function renderPaSchedule(stream) {
@@ -1096,3 +999,4 @@ async function initOwner() {
     } catch {showToast('Owner access unavailable');}
   };
 }
+render@srv-dcgu5nnlot8c73995ibg-647bc7c59f-tgkwd:~/project/src$ 

@@ -1,4 +1,127 @@
-const pills = document.querySelectorAll("#state-filter-pills .pill");
+/* Regional Trout Finder — Mobile-First Frontend Application */
+
+const state = {
+  activeTab: "explore",
+  zip: "26101",
+  radius: 200,
+  stateFilter: "ALL",
+  lastSearchPayload: null,
+  catalog: [],
+  logs: [],
+};
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatTimestamp(iso) {
+  if (!iso) return "Not yet refreshed";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast-banner");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.add("hidden"), 4500);
+}
+
+/* ==================== TAB SWITCHING ==================== */
+function switchTab(tabName) {
+  if (tabName !== "explore" && !ownerAccess) { showToast("Owner login required"); return; }
+  state.activeTab = tabName;
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.id !== `tab-${tabName}`);
+    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+  });
+  if (tabName === "logbook") {
+    loadLogs();
+  } else if (tabName === "status") {
+    loadAgenciesAndSettings();
+  }
+}
+
+/* ==================== STREAM SEARCH & RENDER ==================== */
+async function performStreamSearch() {
+  const zipInput = document.getElementById("zip-input");
+  const radiusSelect = document.getElementById("radius-select");
+  const zip = zipInput.value.trim();
+  const radius = Number(radiusSelect.value) || 200;
+
+  const errEl = document.getElementById("streams-error");
+  const loadEl = document.getElementById("streams-loading");
+  const listEl = document.getElementById("streams-list");
+
+  if (document.getElementById("search-mode").value === "directory") return browseDirectory();
+  if (!/^\d{5}$/.test(zip)) {
+    errEl.textContent = "Please enter a valid 5-digit U.S. ZIP code (for example, 26101).";
+    errEl.classList.remove("hidden");
+    return;
+  }
+
+  state.zip = zip;
+  state.radius = radius;
+  errEl.classList.add("hidden");
+  loadEl.classList.remove("hidden");
+
+  try {
+    const params = new URLSearchParams({
+      zip: state.zip,
+      radius: String(state.radius),
+      state: state.stateFilter,
+      live_usgs: "1",
+    });
+    const resp = await fetch(`/api/streams?${params.toString()}`);
+    const data = await resp.json();
+    loadEl.classList.add("hidden");
+
+    if (!resp.ok) {
+      errEl.textContent = data.error || "Unable to search streams for that ZIP code.";
+      errEl.classList.remove("hidden");
+      listEl.innerHTML = "";
+      return;
+    }
+
+    state.lastSearchPayload = data;
+    renderSearchSummary(data);
+    renderFiltered(data);
+  } catch (err) {
+    loadEl.classList.add("hidden");
+    errEl.textContent = `Network error while querying streams: ${err.message}`;
+    errEl.classList.remove("hidden");
+  }
+}
+
+function renderSearchSummary(data) {
+  const origin = data.origin;
+  const sc = data.state_counts || {};
+  document.getElementById("explore-count-badge").textContent = String(data.returned_count);
+
+  const summaryEl = document.getElementById("origin-summary");
+  summaryEl.innerHTML = `
+    Showing <strong>${data.returned_count}</strong> trout stream${data.returned_count === 1 ? "" : "s"}
+    within <strong>${data.radius_miles} mi</strong> of
+    <strong>${escapeHtml(origin.city)}, ${escapeHtml(origin.state)} ${escapeHtml(origin.zip)}</strong>
+    — sorted by distance across state lines.
+  `;
+
+  const pills = document.querySelectorAll("#state-filter-pills .pill");
   pills.forEach((btn) => {
     const st = btn.dataset.state;
     btn.classList.toggle("active", st === state.stateFilter);
@@ -999,4 +1122,3 @@ async function initOwner() {
     } catch {showToast('Owner access unavailable');}
   };
 }
-render@srv-dcgu5nnlot8c73995ibg-647bc7c59f-tgkwd:~/project/src$ 

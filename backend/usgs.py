@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, math, time, sqlite3, os
 from urllib.parse import urljoin, urlparse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any
 import requests
 from .config import USGS_CACHE_TTL_SECONDS
@@ -78,6 +78,7 @@ def parse_latest_payload(payload):
         if timestamp(dt) <= timestamp(item[key+'_observed_at']): continue
         item[key] = round(num, 2 if key == 'gauge_height_ft' else 1)
         item[key+'_observed_at'] = dt
+        item[key+'_time_series_id'] = p.get('time_series_id')
         item[key+'_approval_status'] = p.get('approval_status')
         item[key+'_qualifier'] = p.get('qualifier')
         item['observed_at'] = max((item[k+'_observed_at'] for k in PARAMS.values()),key=timestamp)
@@ -102,6 +103,155 @@ def fetch_latest(ids):
         params = None
     raise ValueError('USGS pagination limit exceeded')
 
+
+def flow_trend(item, features):
+    sid = item.get('site_id')
+    series = item.get('flow_cfs_time_series_id')
+    latest = item.get('flow_cfs')
+    end = timestamp(item.get('flow_cfs_observed_at',''))
+
+    if not series or latest is None or latest < 0:
+        return None
+
+    if not math.isfinite(end):
+        return None
+
+    if item.get('flow_cfs_qualifier'):
+        return None
+
+    target = end-10800
+    candidates = []
+
+    for feature in features:
+        p = feature.get('properties') or {}
+
+        if p.get('monitoring_location_id') != 'USGS-'+sid:
+            continue
+        if p.get('time_series_id') != series:
+            continue
+        if p.get('parameter_code') != '00060':
+            continue
+        if p.get('qualifier'):
+            continue
+        if p.get('unit_of_measure') not in ('ft^3/s','ft3/s','cfs'):
+            continue
+
+        t = timestamp(p.get('time',''))
+
+        if abs(t-target)>1800:
+            continue
+
+        try:
+            v = float(p['value'])
+        except (ValueError,TypeError,KeyError):
+            continue
+
+        if not math.isfinite(v) or v<=0:
+            continue
+
+        candidates.append((abs(t-target),t,v,p['time']))
+
+    if not candidates:
+        return None
+
+    _,t,baseline,baseline_time = min(candidates)
+    pct = 100*(latest-baseline)/baseline
+
+    if not math.isfinite(pct):
+        return None
+
+    label = (
+        'rising' if pct>=5 else
+        'falling' if pct<=-5 else
+        'steady'
+    )
+
+    return {
+        'direction':label,
+        'change_pct':round(pct,1),
+        'hours':round((end-t)/3600,2),
+        'baseline_cfs':baseline,
+        'baseline_time':baseline_time,
+        'observed_at':item['flow_cfs_observed_at']
+    }
+
+
+def fetch_flow_trends(items):
+    now = datetime.now(timezone.utc)
+    eligible = {}
+
+    for sid,item in items.items():
+        age = now.timestamp()-timestamp(
+            item.get('flow_cfs_observed_at','')
+        )
+
+        if -300<=age<=7200 and item.get('flow_cfs_time_series_id'):
+            eligible[sid]=item
+
+    if not eligible:
+        return {}
+
+    params = {
+        'f':'json',
+        'monitoring_location_id':','.join(
+            'USGS-'+sid for sid in eligible
+        ),
+        'parameter_code':'00060',
+        'datetime':(
+            (now-timedelta(hours=6)).isoformat()
+            +'/'+(now-timedelta(hours=2)).isoformat()
+        ),
+        'limit':1000,
+        'skipGeometry':'true'
+    }
+
+    headers = {
+        'Accept':'application/json',
+        'User-Agent':'RegionalTroutFinder/2.0'
+    }
+
+    if os.getenv('USGS_API_KEY'):
+        headers['X-Api-Key']=os.environ['USGS_API_KEY']
+
+    url = USGS_IV_URL.replace(
+        'latest-continuous','continuous'
+    )
+
+    features = []
+
+    for _ in range(3):
+        response = requests.get(
+            url,params=params,headers=headers,
+            timeout=5,allow_redirects=False
+        )
+        response.raise_for_status()
+        payload=response.json()
+        features.extend(payload['features'])
+
+        next_url=next((
+            x['href'] for x in payload.get('links',[])
+            if x.get('rel')=='next'
+        ),None)
+
+        if not next_url:
+            return {
+                sid:flow_trend(item,features)
+                for sid,item in eligible.items()
+            }
+
+        url=urljoin(url,next_url)
+
+        if (
+            urlparse(url).scheme!='https'
+            or urlparse(url).netloc!='api.waterdata.usgs.gov'
+        ):
+            raise ValueError('Invalid USGS pagination host')
+
+        params=None
+
+    return {}
+
+
 def cached_item(row):
     item = empty(row['site_id'])
     try:
@@ -119,6 +269,8 @@ def decorate(item, source):
     for k in PARAMS.values():
         age=time.time()-timestamp(item.get(k+'_observed_at',''))
         item[k+'_status']='unavailable' if item.get(k) is None else ('timestamp_unknown' if not math.isfinite(age) else ('outdated' if age>7200 or age< -300 else 'recent'))
+    if item.get('flow_cfs_status') != 'recent':
+        item['flow_trend'] = None
     return item
 
 def get_usgs_conditions(conn: sqlite3.Connection, site_ids: list[str], force_refresh=False):
@@ -140,11 +292,16 @@ def get_usgs_conditions(conn: sqlite3.Connection, site_ids: list[str], force_ref
         except (requests.RequestException,ValueError,TypeError,AttributeError,KeyError):
             for sid in pending: results[sid]=decorate(cached_item(cache[sid]) if sid in cache else empty(sid),'fallback_cache' if sid in cache else 'error_fallback')
             continue
+        try:
+            trends=fetch_flow_trends(parsed)
+        except (requests.RequestException,ValueError,TypeError,AttributeError,KeyError):
+            trends={}
         for sid in pending:
             item=parsed.get(sid)
             if not item or not any(item[k] is not None for k in PARAMS.values()):
                 results[sid]=decorate(cached_item(cache[sid]) if sid in cache else empty(sid),'stale_cache' if sid in cache else 'unavailable')
                 continue
+            item['flow_trend']=trends.get(sid)
             if sid in cache and not item['site_name']: item['site_name']=cache[sid]['site_name']
             conn.execute('INSERT OR REPLACE INTO usgs_cache (site_id,site_name,flow_cfs,gauge_height_ft,observed_at,status_label,fetched_at,raw_json) VALUES (?,?,?,?,?,?,?,?)',(sid,item['site_name'],item['flow_cfs'],item['gauge_height_ft'],item['observed_at'],item['status_label'],time.time(),json.dumps(item)))
             results[sid]=decorate(item,'live')
